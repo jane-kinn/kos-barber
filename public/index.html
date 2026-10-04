@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reserva tu Turno | K-OS Barber Studio</title>
+    <link rel="icon" type="image/png" href="assets/img/favicon.png?v=1">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        /* --- Pantalla de agenda fuera de servicio --- */
+        #agenda-suspendida {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 9000;
+            background: #0d0d0d;
+            padding: 24px;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+        }
+
+        #agenda-suspendida.ver {
+            display: flex;
+        }
+
+        .susp-caja {
+            max-width: 430px;
+        }
+
+        .susp-logo {
+            max-width: 200px;
+            width: 60%;
+            height: auto;
+            margin: 0 auto 30px;
+            display: block;
+            opacity: 0.85;
+        }
+
+        .susp-ico {
+            width: 46px;
+            height: 46px;
+            color: #a0a0a0;
+            margin-bottom: 18px;
+        }
+
+        .susp-caja h2 {
+            color: #ffffff;
+            font-size: 1.32em;
+            font-weight: 700;
+            margin: 0 0 14px;
+            line-height: 1.3;
+        }
+
+        .susp-caja p {
+            color: #a0a0a0;
+            font-size: 0.94em;
+            line-height: 1.65;
+            margin: 0;
+        }
+
+        .susp-caja .susp-sec {
+            margin-top: 12px;
+            color: #ffffff;
+            font-weight: 600;
+        }
+
+        :root {
+            --bg-dark: #121212;
+            --card-bg: #262626;
+            --primary: #0031ff;
+            --text-light: #ffffff;
+            --text-muted: #a0a0a0;
+            --border-color: #3a3a3a;
+            --success: #2ecc71;
+            --danger: #e74c3c;
+        }
+
+        body {
+            font-family: 'Poppins', sans-serif;
+            background-color: var(--bg-dark);
+            color: var(--text-light);
+            margin: 0;
+            padding: 15px;
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+            background-image: radial-gradient(circle at 50% -20%, rgba(0, 49, 255, 0.15), transparent 50%);
+        }
+
+        .container {
+            width: 100%;
+            max-width: 550px;
+            animation: fadeIn 0.6s ease;
+            padding-bottom: 80px;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(15px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 25px;
+        }
+
+        .logo-img {
+            max-width: 200px;
+            height: auto;
+        }
+
+        .header p {
+            color: var(--text-muted);
+            font-size: 0.85em;
+            letter-spacing: 3px;
+            text-transform: uppercase;
+            margin-top: 5px;
+        }
+
+        .step-card {
+            background: var(--card-bg);
+            border-radius: 20px;
+            padding: 22px;
+            margin-bottom: 20px;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+        }
+
+        .step-title {
+            font-size: 1.1em;
+            font-weight: 600;
+            margin-bottom: 18px;
+            display: block;
+        }
+
+        .step-number {
+            display: inline-block;
+            width: 26px;
+            height: 26px;
+            background: var(--primary);
+            border-radius: 50%;
+            text-align: center;
+            line-height: 26px;
+            font-size: 0.85em;
+            font-weight: 800;
+            margin-right: 10px;
+        }
+
+        .barbers-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            margin-bottom: 10px;
+        }
+
+        .barber-card {
+            background: #1a1a1a;
+            border: 1px solid var(--border-color);
+            border-radius: 14px;
+            padding: 15px;
+            text-align: center;
+            cursor: pointer;
+            transition: 0.3s ease;
+        }
+
+        .barber-card img {
+            width: 75px;
+            height: 75px;
+            border-radius: 50%;
+            object-fit: cover;
+            margin-bottom: 10px;
+            border: 2px solid transparent;
+        }
+
+        .barber-card .b-initial {
+            width: 75px;
+            height: 75px;
+            border-radius: 50%;
+            background: #333;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.8em;
+            font-weight: bold;
+            color: var(--primary);
+            margin: 0 auto 10px auto;
+        }
+
+        .barber-card h4 {
+            margin: 0;
+            font-size: 1em;
+            font-weight: 600;
+        }
+
+        .barber-card p {
+            margin: 4px 0 0 0;
+            font-size: 0.75em;
+            color: var(--text-muted);
+        }
+
+        .barber-card.selected {
+            border-color: var(--primary);
+            background: rgba(0, 49, 255, 0.08);
+            box-shadow: 0 0 15px rgba(0, 49, 255, 0.2);
+        }
+
+        .barber-card.selected img {
+            border-color: var(--primary);
+        }
+
+        .services-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        /* MODIFICADO V3.0: Adaptado para incluir descripción colapsable */
+        .service-item-card {
+            display: flex;
+            flex-direction: column;
+            background: #1a1a1a;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 12px 15px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        .service-item-card.selected {
+            border-color: var(--primary);
+            background: rgba(0, 49, 255, 0.05);
+        }
+
+        .srv-main-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            width: 100%;
+        }
+
+        .srv-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .srv-left img {
+            width: 55px;
+            height: 55px;
+            border-radius: 8px;
+            object-fit: cover;
+        }
+
+        .srv-left .s-placeholder {
+            width: 55px;
+            height: 55px;
+            border-radius: 8px;
+            background: #333;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.3em;
+        }
+
+        .srv-info h4 {
+            margin: 0;
+            font-size: 0.95em;
+        }
+
+        .srv-info p {
+            margin: 3px 0 0 0;
+            font-size: 0.75em;
+            color: var(--text-muted);
+        }
+
+        .srv-right {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .srv-price {
+            font-weight: 600;
+            font-size: 0.95em;
+            color: var(--text-light);
+        }
+
+        .srv-checkbox {
+            width: 18px;
+            height: 18px;
+            accent-color: var(--primary);
+            cursor: pointer;
+            pointer-events: none;
+        }
+
+        input[type="date"],
+        input[type="text"],
+        input[type="tel"],
+        input[type="email"],
+        textarea {
+            width: 100%;
+            padding: 15px;
+            background: #1a1a1a;
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            color: white;
+            font-family: 'Poppins', sans-serif;
+            font-size: 1em;
+            margin-top: 8px;
+            box-sizing: border-box;
+        }
+
+        /* El iconito del calendario venía oscuro sobre fondo oscuro: casi no se
+           veía, y la gente terminaba tocando el campo en cualquier parte
+           buscándolo. Se pinta de blanco y se agranda para que se note y sea
+           fácil de apretar. Va también para los campos de hora, que usan el
+           mismo icono. */
+        input[type="date"]::-webkit-calendar-picker-indicator,
+        input[type="time"]::-webkit-calendar-picker-indicator,
+        input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+        input[type="month"]::-webkit-calendar-picker-indicator {
+            filter: invert(1);
+            opacity: 1;
+            width: 22px;
+            height: 22px;
+            padding: 3px;
+            margin-left: 6px;
+            cursor: pointer;
+            border-radius: 5px;
+            transition: background-color 0.2s ease;
+        }
+
+        input[type="date"]::-webkit-calendar-picker-indicator:hover,
+        input[type="time"]::-webkit-calendar-picker-indicator:hover,
+        input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover,
+        input[type="month"]::-webkit-calendar-picker-indicator:hover {
+            background-color: rgba(255, 255, 255, 0.18);
+        }
+
+        input:focus,
+        textarea:focus {
+            border-color: var(--primary);
+            outline: none;
+            box-shadow: 0 0 15px rgba(0, 49, 255, 0.2);
+        }
+
+        .time-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+            gap: 12px;
+            margin-top: 15px;
+        }
+
+        .time-btn {
+            background: #1a1a1a;
+            border: 1px solid var(--border-color);
+            color: white;
+            padding: 12px 5px;
+            border-radius: 10px;
+            cursor: pointer;
+            text-align: center;
+            font-weight: 600;
+            transition: 0.2s;
+            font-size: 0.95em;
+        }
+
+        .time-btn:hover:not(.disabled):not(.past) {
+            border-color: var(--primary);
+            background: rgba(0, 49, 255, 0.1);
+        }
+
+        .time-btn.selected {
+            background: var(--primary);
+            border-color: var(--primary);
+            box-shadow: 0 0 15px rgba(0, 49, 255, 0.4);
+            transform: scale(1.05);
+        }
+
+        .time-btn.disabled {
+            opacity: 0.15;
+            cursor: not-allowed;
+            background: #000;
+            border-style: dashed;
+        }
+
+        .time-btn.past {
+            opacity: 0.1;
+            cursor: not-allowed;
+            background: transparent;
+            border-color: #222;
+            text-decoration: line-through;
+        }
+
+        .time-btn.blocked {
+            opacity: 0.4;
+            cursor: not-allowed;
+            background: rgba(231, 76, 60, 0.1);
+            border-color: var(--danger);
+            color: var(--danger);
+            border-style: dotted;
+        }
+
+        .total-floating-banner {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            background: var(--card-bg);
+            border-top: 1px solid var(--primary);
+            padding: 15px 20px;
+            box-sizing: border-box;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 -10px 20px rgba(0, 0, 0, 0.5);
+            z-index: 100;
+            transform: translateY(100%);
+            transition: transform 0.4s ease;
+        }
+
+        .total-floating-banner.visible {
+            transform: translateY(0);
+        }
+
+        .total-info h3 {
+            margin: 0;
+            color: var(--primary);
+            font-size: 1.2em;
+        }
+
+        .total-info p {
+            margin: 0;
+            font-size: 0.8em;
+            color: var(--text-muted);
+        }
+
+        .btn-confirm {
+            width: 100%;
+            padding: 18px;
+            background: var(--primary);
+            color: white;
+            border: none;
+            border-radius: 15px;
+            font-size: 1.1em;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            cursor: pointer;
+            transition: 0.3s;
+            margin-top: 10px;
+            box-shadow: 0 10px 20px rgba(0, 49, 255, 0.2);
+        }
+
+        .btn-confirm:hover {
+            background: #1a45ff;
+            transform: translateY(-3px);
+        }
+
+        #success-msg {
+            text-align: center;
+            padding: 40px 20px;
+        }
+
+        .success-icon {
+            font-size: 4em;
+            color: var(--success);
+            margin-bottom: 20px;
+        }
+
+        @media (max-width: 480px) {
+            .barbers-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .time-grid {
+                grid-template-columns: repeat(3, 1fr);
+            }
+        }
+
+        /* =========================================
+           V3.0: MOTOR DE ANIMACIONES SOFT PREMIUM
+           ========================================= */
+        @keyframes fadeInSoft {
+            0% {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+
+            100% {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .step-content.active,
+        #success-msg {
+            animation: fadeInSoft 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        /* Transiciones para tarjetas de barberos, servicios y horas */
+        button,
+        input,
+        .btn,
+        .time-btn,
+        .barber-card,
+        .service-item-card {
+            transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+        }
+
+        /* Efecto táctil premium para el cliente */
+        button:active,
+        .btn:active,
+        .time-btn:active,
+        .barber-card:active,
+        .service-item-card:active {
+            transform: scale(0.97) !important;
+            opacity: 0.9;
+        }
+    
+        /* ===== V5.3: Cuadros de selección (checkbox) uniformes y claros ===== */
+        input[type="checkbox"] {
+            appearance: none;
+            -webkit-appearance: none;
+            width: 20px !important;
+            height: 20px !important;
+            min-width: 20px;
+            flex-shrink: 0;
+            border: 2px solid #ffffff;
+            border-radius: 5px;
+            background: transparent;
+            cursor: pointer;
+            position: relative;
+            vertical-align: middle;
+            transition: background 0.15s, border-color 0.15s;
+            box-shadow: none;
+            padding: 0;
+        }
+        input[type="checkbox"]:hover {
+            border-color: var(--primary);
+        }
+        input[type="checkbox"]:checked {
+            background: var(--primary);
+            border-color: var(--primary);
+        }
+        input[type="checkbox"]:checked::after {
+            content: '';
+            position: absolute;
+            left: 6px;
+            top: 2px;
+            width: 4px;
+            height: 9px;
+            border: solid #ffffff;
+            border-width: 0 2.5px 2.5px 0;
+            transform: rotate(45deg);
+        }
+        input[type="checkbox"]:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 2px;
+        }
+        input[type="checkbox"]:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Pantalla que aparece si la agenda online está fuera de servicio -->
+    <div id="agenda-suspendida">
+        <div class="susp-caja">
+            <img src="assets/img/logo.png" alt="K-OS" class="susp-logo">
+            <svg class="susp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7.4v5.2" />
+                <path d="M12 16.2v.1" stroke-width="2.2" />
+            </svg>
+            <h2>Agenda online fuera de servicio</h2>
+            <p>En este momento no se pueden tomar horas por la página.</p>
+            <p class="susp-sec">Escríbenos por WhatsApp o Instagram y te damos tu hora al tiro.</p>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="header">
+            <img src="assets/img/logo.png" alt="K-OS Logo" class="logo-img">
+            <p>Reserva de Citas</p>
+        </div>
+
+        <div
+            style="text-align: center; margin-top: 15px; margin-bottom: 30px; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%;">
+
+            <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round"
+                style="filter: drop-shadow(0 0 8px rgba(0, 49, 255, 0.6)); margin-bottom: 15px; display: inline-block;">
+                <line x1="12" y1="2" x2="12" y2="22"></line>
+                <rect x="8" y="4" width="8" height="16" rx="2"></rect>
+                <path d="M8 8l8 4M8 12l8 4M8 16l4 2"></path>
+            </svg>
+
+            <h2
+                style="border: none; padding: 0; margin: 0 0 8px 0; font-weight: 800; letter-spacing: 1.5px; color: var(--text-light); font-size: 1.6em; text-transform: uppercase;">
+                K-OS Barber Studio
+            </h2>
+
+            <p
+                style="margin: 0; color: var(--text-muted); font-size: 1.05em; font-weight: 300; line-height: 1.5; letter-spacing: 0.5px;">
+                Reserva tu espacio.<br>
+                <span
+                    style="color: var(--text-light); font-weight: 600; text-shadow: 0 0 10px rgba(255,255,255,0.1);">Nos
+                    vemos en la silla.</span>
+            </p>
+        </div>
+
+        <form id="public-booking-form">
+            <div class="step-card">
+                <span class="step-title"><span class="step-number">1</span> Selecciona tu Profesional</span>
+                <div class="barbers-grid" id="barbers-container">
+                    <p style="color:var(--text-muted); font-size:0.85em; text-align:center; grid-column:span 2;">
+                        Cargando barberos...</p>
+                </div>
+                <input type="hidden" id="pub-barber" required>
+            </div>
+
+            <div class="step-card">
+                <span class="step-title"><span class="step-number">2</span> Selecciona tus Servicios (Puedes marcar
+                    varios)</span>
+                <div class="services-list" id="services-container">
+                    <p style="color:var(--text-muted); font-size:0.85em; text-align:center;">Cargando catálogo...</p>
+                </div>
+            </div>
+
+            <div class="step-card">
+                <span class="step-title"><span class="step-number">3</span> Fecha y Horario</span>
+                <label>Selecciona el día de tu atención:</label>
+                <input type="date" id="pub-date" required>
+
+                <div id="block-reason-banner"
+                    style="display:none; color: var(--danger); background: rgba(231, 76, 60, 0.1); padding: 10px; border-radius: 8px; margin-top: 15px; font-size: 0.85em; font-weight: 600;">
+                </div>
+
+                <label style="margin-top: 15px; display:block;">Horas disponibles en K-OS:</label>
+                <div id="time-container" class="time-grid">
+                    <p
+                        style="grid-column: span 3; text-align: center; color: var(--text-muted); font-size: 0.8em; padding: 15px;">
+                        Selecciona barbero y fecha para calcular horas libres</p>
+                </div>
+                <input type="hidden" id="pub-time" required>
+            </div>
+
+            <div class="step-card">
+                <span class="step-title"><span class="step-number">4</span> Información de Contacto</span>
+                <div id="client-recognized-banner"
+                    style="display:none; background: rgba(0,49,255,0.08); border:1px solid var(--primary); border-radius:12px; padding:10px 14px; margin-bottom:12px; display:none; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                    <div style="color:var(--text-light); font-size:0.9em;">Hola <strong
+                            id="client-recognized-name"></strong>, ¿no eres tú?</div>
+                    <button type="button" id="client-recognized-clear"
+                        style="background:transparent; border:1px solid var(--primary); color:var(--primary); padding:6px 12px; border-radius:8px; cursor:pointer; font-size:0.8em; font-weight:600;">Cambiar</button>
+                </div>
+                <input type="text" id="pub-name" placeholder="Tu nombre completo" required
+                    autocomplete="name" onblur="ordenarNombreCampo(this)">
+                <input type="tel" id="pub-phone" placeholder="Tu WhatsApp (ej: 9 1234 5678)" required
+                    autocomplete="tel" inputmode="tel" onblur="ordenarTelefonoCampo(this)">
+                <input type="email" id="pub-email" placeholder="Tu correo electrónico" required
+                    autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false">
+                <p style="color: var(--text-muted); font-size: 0.78em; line-height: 1.5; margin: 4px 2px 0;">
+                    Los tres datos son obligatorios: al correo te llega la confirmación de tu hora.</p>
+                <label style="color: var(--text-muted); font-size: 0.8em; display: block; margin: 12px 0 5px 2px;">
+                    ¿Algo que tu barbero deba saber? (opcional)</label>
+                <textarea id="pub-message" rows="2" maxlength="300"
+                    oninput="document.getElementById('pub-message-count').innerText = this.value.length;"
+                    placeholder="Ej: puede que llegue 5 minutos tarde / quiero el mismo corte de la vez pasada"
+                    style="width: 100%; box-sizing: border-box; resize: vertical; font-family: inherit;"></textarea>
+                <div style="text-align: right; font-size: 0.72em; color: var(--text-muted); margin-bottom: 6px;">
+                    <span id="pub-message-count">0</span>/300</div>
+                <label
+                    style="display:flex; align-items:center; gap:8px; color:var(--text-muted); font-size:0.82em; margin: 8px 0 14px 2px; cursor:pointer; user-select:none;">
+                    <input type="checkbox" id="remember-client" checked
+                        style="width:auto; margin:0; accent-color: var(--primary);">
+                    Recordar mis datos en este dispositivo
+                </label>
+                <button type="submit" class="btn-confirm" id="btn-submit">Confirmar mi Cita</button>
+            </div>
+        </form>
+
+        <div id="success-msg" style="display: none;">
+            <div class="step-card">
+                <div class="success-icon">✓</div>
+                <h2 style="margin-top: 0;">¡Reserva Exitosa!</h2>
+                <p style="color: var(--text-muted); margin-bottom: 30px;">Tu turno en K-OS Barber Studio ha sido
+                    reservado. ¡Te esperamos!</p>
+                <button class="btn-confirm" onclick="location.reload()">Agendar otro servicio</button>
+            </div>
+        </div>
+
+        <div id="error-msg" style="display: none; text-align: center; padding: 20px 0;">
+            <div class="step-card" style="border-color: var(--danger); padding-top: 35px; padding-bottom: 35px;">
+                <svg width="68" height="68" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" stroke-width="1.5"
+                    stroke-linecap="round" stroke-linejoin="round"
+                    style="filter: drop-shadow(0 0 12px rgba(231, 76, 60, 0.5)); margin-bottom: 15px;">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+                </svg>
+                <h2 style="margin-top: 0; color: var(--danger); font-size: 1.8em; letter-spacing: -0.5px;">Acceso
+                    Denegado</h2>
+                <p id="error-msg-text"
+                    style="color: var(--text-muted); margin-bottom: 30px; font-weight: 400; line-height: 1.5; font-size: 0.95em; padding: 0 15px;">
+                </p>
+                <button class="btn-confirm"
+                    style="background: var(--danger); box-shadow: 0 10px 20px rgba(231, 76, 60, 0.25);"
+                    onclick="location.reload()">Volver al Inicio</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="total-floating-banner" id="bottom-banner">
+        <div class="total-info">
+            <h3 id="banner-price">$0</h3>
+            <p>Tiempo est.: <span id="banner-duration">0</span> min</p>
+        </div>
+        <div
+            style="display: flex; align-items: center; justify-content: center; width: 45px; height: 45px; background: rgba(0, 49, 255, 0.1); border-radius: 50%; border: 1px solid var(--primary); box-shadow: 0 0 15px rgba(0, 49, 255, 0.2);">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6" cy="6" r="3"></circle>
+                <circle cx="6" cy="18" r="3"></circle>
+                <line x1="20" y1="4" x2="8.12" y2="15.88"></line>
+                <line x1="14.47" y1="14.48" x2="20" y2="20"></line>
+                <line x1="8.12" y1="8.12" x2="12" y2="12"></line>
+            </svg>
+        </div>
+    </div>
+
+    <script>
+        const formatCLP = (monto) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(monto);
+        const today = new Date(); const tzoffset = today.getTimezoneOffset() * 60000;
+        const getLocalDateString = () => (new Date(Date.now() - tzoffset)).toISOString().split('T')[0];
+        document.getElementById('pub-date').min = getLocalDateString();
+
+        // ===== V5.1: Horario propio de cada barbero =====
+        const HORARIO_DEFECTO = { dias: [1, 2, 3, 4, 5, 6], inicio: '10:00', ultima: '19:00', bloque: 60 };
+        const NOMBRES_DIAS_LARGO = ['domingos', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábados'];
+        const aMin = (t) => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+        const minAHora = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        function horarioDe(barberId) {
+            const b = globalBarbersPublic.find(x => String(x.id) === String(barberId));
+            return (b && b.horario) || HORARIO_DEFECTO;
+        }
+        function horasDe(h) {
+            const out = [];
+            for (let m = aMin(h.inicio); m <= aMin(h.ultima); m += h.bloque) out.push(minAHora(m));
+            return out;
+        }
+        // Devuelve la cita que pisa el intervalo [inicio, fin), o null si está libre
+        function citaQueCruza(citas, inicio, fin) {
+            return citas.find(c => {
+                if ((c.duration || 0) >= 1440) return true;
+                const ci = aMin(c.time), cf = ci + (c.duration || 60);
+                return inicio < cf && ci < fin;
+            }) || null;
+        }
+        // Cualquier texto que venga del servidor se limpia antes de mostrarlo,
+        // para que un nombre con signos raros no rompa la página.
+        const escaparHTML = (t) => String(t === null || t === undefined ? '' : t)
+            .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+        let currentTotalPrice = 0; let currentTotalDuration = 0;
+        let globalBarbersPublic = []; // V3.0 Enrutamiento
+
+        async function loadCatalogs() {
+            // UNA sola petición trae barberos, servicios y categorías, y viene
+            // liviana: las fotos se piden aparte y el navegador las guarda.
+            const res = await fetch('/api/public/catalogo');
+            if (res.status === 403) {   // membresía suspendida
+                document.getElementById('agenda-suspendida').classList.add('ver');
+                document.body.style.overflow = 'hidden';
+                return;
+            }
+            const datos = await res.json();
+            const barbers = datos.barbers || [];
+            const services = datos.services || [];
+            const categories = datos.categories || [];
+
+            globalBarbersPublic = barbers;
+
+            document.getElementById('barbers-container').innerHTML = barbers.map(b => {
+                const imgHtml = b.tiene_foto
+                    ? `<img src="/api/public/imagen/barbero/${b.id}" alt="" loading="lazy" decoding="async">`
+                    : `<div class="b-initial">${escaparHTML(String(b.name || '?').charAt(0).toUpperCase())}</div>`;
+                return `<div class="barber-card" data-id="${b.id}" onclick="selectBarberCard(${b.id})">${imgHtml}<h4>${escaparHTML(b.name)}</h4><p>${escaparHTML(b.specialty || 'Especialista')}</p></div>`;
+            }).join('');
+
+            let html = '';
+
+            // Agrupamos y renderizamos por categoría
+            categories.forEach(cat => {
+                const srvs = services.filter(s => s.category_id == cat.id);
+                if (srvs.length > 0) {
+                    html += `<h4 style="color:var(--primary); margin: 15px 0 0 0; border-bottom:1px solid var(--border-color); padding-bottom:8px; text-transform:uppercase; letter-spacing:1.5px; font-size:0.85em; font-weight:800;">${escaparHTML(cat.name)}</h4>`;
+                    srvs.forEach(s => {
+                        const imgHtml = s.tiene_foto ? `<img src="/api/public/imagen/servicio/${s.id}" alt="" loading="lazy" decoding="async">` : `<div class="s-placeholder" style="color:var(--text-muted);">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><line x1="20" y1="4" x2="8.12" y2="15.88"></line><line x1="14.47" y1="14.48" x2="20" y2="20"></line><line x1="8.12" y1="8.12" x2="12" y2="12"></line></svg>
+                        </div>`;
+
+                        // FIX: Todo el recuadro en una sola línea de código para matar las tabulaciones de VS Code
+                        const descId = `desc-${s.id}`;
+                        const descHtml = (s.description && s.description.trim() !== '') ? `<div style="width: 100%; margin-top: 8px;"><span onclick="event.stopPropagation(); toggleServiceDescription('${descId}')" style="font-size:0.78em; color:var(--primary); font-weight:600; cursor:pointer; text-transform:uppercase; letter-spacing:0.5px; display:inline-flex; align-items:center; gap:3px; padding-top:4px;">¿Qué incluye? <small id="arrow-${descId}">▼</small></span><div id="${descId}" style="display:none; font-size:0.82em; color:var(--text-muted); background:var(--bg-dark); padding:8px 12px; border-radius:6px; margin-top:6px; border-left:2px solid var(--primary); line-height:1.4; white-space: pre-wrap; word-break: break-word; cursor:default; text-align:left;" onclick="event.stopPropagation();">${escaparHTML(s.description.trim())}</div></div>` : '';
+
+                        html += `
+                        <div class="service-item-card" data-id="${s.id}" data-price="${s.price}" data-duration="${s.duration}" onclick="toggleServiceCard(this)">
+                            <div class="srv-main-row">
+                                <div class="srv-left">${imgHtml}<div class="srv-info"><h4>${escaparHTML(s.name)}</h4><p>${s.duration} min</p></div></div>
+                                <div class="srv-right"><span class="srv-price">${formatCLP(s.price)}</span><input type="checkbox" class="srv-cb" value="${s.id}" id="cb-srv-${s.id}"></div>
+                            </div>
+                            ${descHtml}
+                        </div>`;
+                    });
+                }
+            });
+
+            // Rescate de servicios que no tienen categoría asignada
+            const orphaned = services.filter(s => !s.category_id);
+            if (orphaned.length > 0) {
+                html += `<h4 style="color:var(--text-muted); margin: 15px 0 0 0; border-bottom:1px solid var(--border-color); padding-bottom:8px; text-transform:uppercase; letter-spacing:1.5px; font-size:0.85em; font-weight:800;">Otros Servicios</h4>`;
+                orphaned.forEach(s => {
+                    const imgHtml = s.tiene_foto ? `<img src="/api/public/imagen/servicio/${s.id}" alt="" loading="lazy" decoding="async">` : `<div class="s-placeholder" style="color:var(--text-muted);">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><line x1="20" y1="4" x2="8.12" y2="15.88"></line><line x1="14.47" y1="14.48" x2="20" y2="20"></line><line x1="8.12" y1="8.12" x2="12" y2="12"></line></svg>
+                    </div>`;
+
+                    // FIX: Repetimos la magia de una sola línea para los servicios sin categoría
+                    const descId = `desc-${s.id}`;
+                    const descHtml = (s.description && s.description.trim() !== '') ? `<div style="width: 100%; margin-top: 8px;"><span onclick="event.stopPropagation(); toggleServiceDescription('${descId}')" style="font-size:0.78em; color:var(--primary); font-weight:600; cursor:pointer; text-transform:uppercase; letter-spacing:0.5px; display:inline-flex; align-items:center; gap:3px; padding-top:4px;">¿Qué incluye? <small id="arrow-${descId}">▼</small></span><div id="${descId}" style="display:none; font-size:0.82em; color:var(--text-muted); background:var(--bg-dark); padding:8px 12px; border-radius:6px; margin-top:6px; border-left:2px solid var(--primary); line-height:1.4; white-space: pre-wrap; word-break: break-word; cursor:default; text-align:left;" onclick="event.stopPropagation();">${escaparHTML(s.description.trim())}</div></div>` : '';
+
+                    html += `
+                    <div class="service-item-card" data-id="${s.id}" data-price="${s.price}" data-duration="${s.duration}" onclick="toggleServiceCard(this)">
+                        <div class="srv-main-row">
+                            <div class="srv-left">${imgHtml}<div class="srv-info"><h4>${escaparHTML(s.name)}</h4><p>${s.duration} min</p></div></div>
+                            <div class="srv-right"><span class="srv-price">${formatCLP(s.price)}</span><input type="checkbox" class="srv-cb" value="${s.id}" id="cb-srv-${s.id}"></div>
+                        </div>
+                        ${descHtml}
+                    </div>`;
+                });
+            }
+
+            document.getElementById('services-container').innerHTML = html;
+        }
+
+        loadCatalogs();
+
+        function selectBarberCard(id) {
+            document.querySelectorAll('.barber-card').forEach(c => c.classList.remove('selected'));
+            document.querySelector(`.barber-card[data-id="${id}"]`).classList.add('selected');
+            document.getElementById('pub-barber').value = id;
+
+            // --- V3.0 FILTRO DE SERVICIOS POR BARBERO ---
+            const b = globalBarbersPublic.find(x => x.id == id);
+            const allowedIds = (b && b.allowed_services !== null && b.allowed_services !== undefined) ? b.allowed_services.split(',') : null;
+
+            document.querySelectorAll('.service-item-card').forEach(card => {
+                const sId = card.getAttribute('data-id');
+                if (allowedIds && !allowedIds.includes(sId)) {
+                    card.style.display = 'none';
+                    if (card.classList.contains('selected')) toggleServiceCard(card);
+                } else {
+                    card.style.display = 'flex';
+                }
+            });
+
+            // Ocultar categorías vacías (CORREGIDO: Solo afecta a los H4 del contenedor principal)
+            document.querySelectorAll('#services-container > h4').forEach(h4 => {
+                if (h4.innerText === 'Otros Servicios' || h4.innerText.includes('Cargando')) return;
+                let hasVisibleService = false;
+                let next = h4.nextElementSibling;
+                while (next && next.tagName !== 'H4') {
+                    if (next.classList.contains('service-item-card') && next.style.display !== 'none') {
+                        hasVisibleService = true;
+                    }
+                    next = next.nextElementSibling;
+                }
+                h4.style.display = hasVisibleService ? '' : 'none';
+            });
+
+            checkAvailability();
+        }
+
+        function toggleServiceCard(cardElement) {
+            cardElement.classList.toggle('selected');
+            const cb = cardElement.querySelector('.srv-cb');
+            cb.checked = cardElement.classList.contains('selected');
+
+            currentTotalPrice = 0; currentTotalDuration = 0;
+            document.querySelectorAll('.service-item-card.selected').forEach(c => {
+                currentTotalPrice += parseFloat(c.getAttribute('data-price'));
+                currentTotalDuration += parseInt(c.getAttribute('data-duration'));
+            });
+
+            const banner = document.getElementById('bottom-banner');
+            if (currentTotalPrice > 0) {
+                banner.classList.add('visible');
+                document.getElementById('banner-price').innerText = formatCLP(currentTotalPrice);
+                document.getElementById('banner-duration').innerText = currentTotalDuration;
+            } else { banner.classList.remove('visible'); }
+            checkAvailability();
+        }
+
+
+        document.getElementById('pub-date').addEventListener('change', checkAvailability);
+
+        function formatPublicReason(note) {
+            if (!note) return "Motivos Personales";
+            const validReasons = ["Vacaciones", "Problemas de Salud", "Motivos Personales"];
+            if (validReasons.includes(note)) return note;
+            return "Motivos Personales";
+        }
+
+        async function checkAvailability() {
+            const barber_id = document.getElementById('pub-barber').value;
+            const date = document.getElementById('pub-date').value;
+            const timeContainer = document.getElementById('time-container');
+            const bannerText = document.getElementById('block-reason-banner');
+            document.getElementById('pub-time').value = '';
+            bannerText.style.display = 'none';
+
+            if (!barber_id || !date || currentTotalDuration === 0) return;
+            timeContainer.innerHTML = '<p style="grid-column: span 3; text-align: center; color: var(--primary);">Calculando espacios disponibles...</p>';
+
+            // ¿El barbero trabaja ese día?
+            const h = horarioDe(barber_id);
+            const diaSemana = new Date(date + 'T00:00:00').getDay();
+            if (!h.dias.includes(diaSemana)) {
+                const b = globalBarbersPublic.find(x => String(x.id) === String(barber_id));
+                const nombre = b ? b.name : 'Este barbero';
+                timeContainer.innerHTML = `<p style="grid-column: span 3; text-align: center; color: var(--danger);">${nombre} no atiende los ${NOMBRES_DIAS_LARGO[diaSemana]}. Elige otro día.</p>`;
+                return;
+            }
+
+            const res = await fetch(`/api/public/booked-times?barber_id=${barber_id}&date=${date}`);
+            const bookedData = await res.json();
+
+            // Margen mínimo de 90 minutos para reservar el mismo día
+            const BOOKING_BUFFER_MIN_V39 = 90;
+            const todayStr = getLocalDateString();
+            const isToday = (date === todayStr);
+            const now = new Date();
+            const minAllowedMins = now.getHours() * 60 + now.getMinutes() + BOOKING_BUFFER_MIN_V39;
+            const finJornada = aMin(h.ultima) + h.bloque;
+
+            // Bloqueos fijos del barbero (almuerzo y similares): se repiten todas
+            // las semanas, así que esas horas no se le ofrecen al cliente.
+            const fijosHoy = (h.fijos || []).filter(f => (f.dias || []).includes(diaSemana));
+            const pisaFijo = (desde, hasta) => fijosHoy.find(f => desde < aMin(f.fin) && aMin(f.inicio) < hasta);
+
+            timeContainer.innerHTML = '';
+            horasDe(h).forEach(time => {
+                const btn = document.createElement('div'); btn.className = 'time-btn'; btn.innerText = time;
+                const timeMins = aMin(time);
+                const ocupada = citaQueCruza(bookedData, timeMins, timeMins + h.bloque);
+                const fijo = pisaFijo(timeMins, timeMins + h.bloque);
+
+                if (fijo) {
+                    btn.classList.add('disabled', 'blocked');
+                    btn.title = 'Horario no disponible';
+                    btn.onclick = () => { bannerText.innerText = '🚫 Horario no disponible.'; bannerText.style.display = 'block'; };
+                } else if (isToday && timeMins < minAllowedMins) {
+                    btn.classList.add('past'); btn.title = 'Horario pasado o margen insuficiente';
+                } else if (ocupada) {
+                    if (ocupada.status === 'bloqueado') {
+                        btn.classList.add('disabled', 'blocked');
+                        const motivoPublico = formatPublicReason(ocupada.notes);
+                        btn.onclick = () => { bannerText.innerText = `🚫 Horario no disponible: ${motivoPublico}.`; bannerText.style.display = 'block'; };
+                    } else {
+                        btn.classList.add('disabled'); btn.title = 'Hora ocupada';
+                    }
+                } else {
+                    // ¿Cabe el servicio completo desde esta hora?
+                    const fin = timeMins + currentTotalDuration;
+                    const cabe = fin <= finJornada && !citaQueCruza(bookedData, timeMins, fin) && !pisaFijo(timeMins, fin);
+                    if (!cabe) {
+                        btn.classList.add('disabled'); btn.title = 'El tiempo del servicio choca con otro cliente.';
+                        btn.onclick = () => { bannerText.innerText = `⚠️ No hay tiempo suficiente para realizar todos los servicios marcados a las ${time}.`; bannerText.style.display = 'block'; };
+                    } else {
+                        btn.onclick = () => {
+                            document.querySelectorAll('.time-btn').forEach(b => b.classList.remove('selected'));
+                            btn.classList.add('selected'); document.getElementById('pub-time').value = time;
+                            bannerText.style.display = 'none';
+                        };
+                    }
+                }
+                timeContainer.appendChild(btn);
+            });
+            if (timeContainer.innerHTML === '') timeContainer.innerHTML = '<p style="grid-column: span 3; text-align: center; color: var(--danger);">No quedan horas para este día.</p>';
+        }
+        document.getElementById('public-booking-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const time = document.getElementById('pub-time').value;
+            if (!time) return alert('Por favor, selecciona un horario disponible.');
+
+            let selectedServices = []; document.querySelectorAll('.srv-cb:checked').forEach(cb => selectedServices.push(cb.value));
+            if (selectedServices.length === 0) return alert('Marca al menos un servicio.');
+
+            const data = {
+                barber_id: document.getElementById('pub-barber').value,
+                service_ids: selectedServices.join(','),
+                date: document.getElementById('pub-date').value,
+                time: time,
+                duration: currentTotalDuration,
+                client_name: document.getElementById('pub-name').value,
+                client_phone: document.getElementById('pub-phone').value,
+                client_email: document.getElementById('pub-email').value,
+                client_message: document.getElementById('pub-message').value.trim()
+            };
+
+            const btn = document.getElementById('btn-submit'); btn.disabled = true; btn.innerText = 'Reservando...';
+            const res = await fetch('/api/public/appointments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+            const responseData = await res.json();
+
+            if (responseData.success) {
+                // V4: Recordar / olvidar datos del cliente según checkbox
+                try {
+                    const rememberCli = document.getElementById('remember-client');
+                    if (rememberCli && rememberCli.checked) {
+                        localStorage.setItem('kos_client_v4', JSON.stringify({
+                            name: data.client_name,
+                            phone: data.client_phone,
+                            email: data.client_email,
+                            savedAt: Date.now()
+                        }));
+                    } else {
+                        localStorage.removeItem('kos_client_v4');
+                    }
+                } catch (e) { /* storage bloqueado */ }
+                document.getElementById('public-booking-form').style.display = 'none';
+                document.getElementById('bottom-banner').style.display = 'none';
+                document.getElementById('success-msg').style.display = 'block'; window.scrollTo(0, 0);
+            } else {
+                // === V4.0: Manejo visual de errores y bloqueos ===
+                document.getElementById('public-booking-form').style.display = 'none';
+                document.getElementById('bottom-banner').style.display = 'none';
+                document.getElementById('error-msg-text').innerText = responseData.message || 'Ocurrió un error al procesar tu solicitud.';
+                document.getElementById('error-msg').style.display = 'block';
+                window.scrollTo(0, 0);
+            }
+        });
+
+        // ===== V4: Prefill de datos del cliente recordados =====
+        (function restoreClientV4() {
+            try {
+                const raw = localStorage.getItem('kos_client_v4');
+                if (!raw) return;
+                const c = JSON.parse(raw);
+                if (!c || !c.name) return;
+                const nameEl = document.getElementById('pub-name');
+                const phoneEl = document.getElementById('pub-phone');
+                const emailEl = document.getElementById('pub-email');
+                if (nameEl) nameEl.value = c.name || '';
+                if (phoneEl) phoneEl.value = c.phone || '';
+                if (emailEl) emailEl.value = c.email || '';
+                const banner = document.getElementById('client-recognized-banner');
+                const nameLabel = document.getElementById('client-recognized-name');
+                if (banner && nameLabel) {
+                    nameLabel.innerText = (c.name || '').split(' ')[0];
+                    banner.style.display = 'flex';
+                }
+            } catch (e) { /* ignorar */ }
+        })();
+
+        document.getElementById('client-recognized-clear').addEventListener('click', () => {
+            try { localStorage.removeItem('kos_client_v4'); } catch (e) { }
+            ['pub-name', 'pub-phone', 'pub-email'].forEach(id => {
+                const el = document.getElementById(id); if (el) el.value = '';
+            });
+            const banner = document.getElementById('client-recognized-banner');
+            if (banner) banner.style.display = 'none';
+            document.getElementById('pub-name').focus();
+        });
+
+        // Deja el teléfono como "+569 1234 5678" y el nombre con mayúscula inicial,
+        // igual que como lo va a guardar el sistema, para que el cliente lo vea antes de enviar.
+
+        // Un correo copiado y pegado casi nunca viene limpio: trae espacios duros
+        // (son invisibles, se ven igual que un espacio normal, pero el navegador
+        // da el campo por inválido), el nombre delante como "Juan Pérez <juan@x.cl>",
+        // un "mailto:" al principio o una coma al final. Por eso al escribirlo a mano
+        // no fallaba y al pegarlo sí. Esto deja solo la dirección.
+        function limpiarCorreo(texto) {
+            let t = String(texto === undefined || texto === null ? '' : texto)
+                .replace(/[\u200b-\u200f\u2028\u2029\ufeff]/g, '')
+                .replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g, ' ')
+                .trim();
+            const entreSignos = t.match(/<([^<>]+)>/);
+            if (entreSignos) t = entreSignos[1];
+            t = t.replace(/^mailto:/i, '').trim();
+            t = t.replace(/^[\s"'(]+/, '').replace(/[\s"')>,.;:]+$/, '');
+            return t.replace(/[<>]/g, '').trim().toLowerCase();
+        }
+
+        function ordenarCorreoCampo(el) {
+            if (!el) return;
+            const limpio = limpiarCorreo(el.value);
+            if (limpio !== el.value) el.value = limpio;
+        }
+
+        // Se escucha en toda la página, para que valga en cualquier campo de correo,
+        // incluidos los que aparecen dentro de ventanas que se arman al momento.
+        document.addEventListener('paste', (e) => {
+            const el = e.target;
+            if (el && el.matches && el.matches('input[type="email"]')) {
+                setTimeout(() => ordenarCorreoCampo(el), 0);
+            }
+        });
+        document.addEventListener('focusout', (e) => {
+            const el = e.target;
+            if (el && el.matches && el.matches('input[type="email"]')) ordenarCorreoCampo(el);
+        });
+
+        function ordenarTelefonoCampo(el) {
+            const crudo = String(el.value || '').trim();
+            if (!crudo) return;
+            let n = crudo.replace(/\D/g, '');
+            if (n.startsWith('00')) n = n.slice(2);
+            if (n.startsWith('56')) n = n.slice(2);
+            if (n.length === 8) n = '9' + n;
+            if (n.length === 9 && n.startsWith('9')) el.value = `+569 ${n.slice(1, 5)} ${n.slice(5)}`;
+            else if (n.length === 9 && n.startsWith('2')) el.value = `+562 ${n.slice(1, 5)} ${n.slice(5)}`;
+        }
+
+        const PARTICULAS_NOMBRE = ['de', 'del', 'la', 'las', 'los', 'y', 'da', 'das', 'do', 'dos', 'van', 'von'];
+        function ordenarNombreCampo(el) {
+            const limpio = String(el.value || '').replace(/\s+/g, ' ').trim();
+            if (!limpio) return;
+            el.value = limpio.split(' ').map((palabra, i) => {
+                const baja = palabra.toLocaleLowerCase('es');
+                if (i > 0 && PARTICULAS_NOMBRE.includes(baja)) return baja;
+                return baja.replace(/(^|[-'’])([\p{L}])/gu, (m, sep, letra) => sep + letra.toLocaleUpperCase('es'));
+            }).join(' ');
+        }
+
+        // Función V3.0: Control de colapso de descripciones de servicios
+        window.toggleServiceDescription = function (id) {
+            const el = document.getElementById(id);
+            const arrow = document.getElementById(`arrow-${id}`);
+            if (el.style.display === 'none' || el.style.display === '') {
+                el.style.display = 'block';
+                arrow.innerText = '▲';
+            } else {
+                el.style.display = 'none';
+                arrow.innerText = '▼';
+            }
+        };
+    </script>
+</body>
+
+</html>

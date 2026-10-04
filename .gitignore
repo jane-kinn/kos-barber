@@ -1,0 +1,27 @@
+# =====================================================================
+#  Lo que NUNCA se sube a GitHub
+# =====================================================================
+
+# Claves reales (Resend, superadmin, WhatsApp). En GitHub va solo la plantilla:
+# src/config.example.js
+src/config.js
+
+# Base de datos: clientes, citas y plata reales. Vive solo en el servidor.
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Respaldos y descargas de la base
+respaldos/
+*.bak
+
+# Librerías: se instalan solas con "npm install"
+node_modules/
+
+# Archivos sueltos de trabajo
+nuevos-archivos/
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
