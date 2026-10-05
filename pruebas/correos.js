@@ -133,10 +133,56 @@ const espera = (ms) => new Promise(r => setTimeout(r, ms));
     await fetch(`${BASE}/api/public/appointments`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ barber_id: b.id, service_ids: String(srvs[0].id), date: '2027-05-21',
             time: '16:00', duration: 60, client_name: 'Ana Rojas', client_phone: '911113333',
-            client_email: 'Ana Rojas <ANA@Gmail.com> ' }) });
+            client_email: 'Ana Rojas <ANA@Gmail.com>\u00a0' }) });
     await espera(900);
     m = await buzon();
     ver('el servidor guarda y usa el correo limpio', m.some(x => x.to === 'ana@gmail.com'), JSON.stringify(m.map(x => x.to)));
+
+    console.log('\n=== 9. CORREO DEL BARBERO PEGADO SUCIO ===');
+    // Los caracteres invisibles van escritos con código, nunca pegados
+    const unBarbero = async (id) => (await j(await api('GET', '/api/barbers'))).find(x => x.id === id);
+    const g = await j(await api('POST', '/api/barbers', { name: 'Gabriel Prueba', specialty: '', schedule: '',
+        contract_type: String(mods[0].id), username: 'gabrielmail', password: 'clave123',
+        email: '\u200bGabriel.Prueba@iCloud.com\u00a0' }));
+    let gb = await unBarbero(g.id);
+    ver('al crearlo, el correo queda limpio', gb && gb.email === 'gabriel.prueba@icloud.com', gb && JSON.stringify(gb.email));
+
+    await api('PUT', `/api/barbers/${g.id}`, { name: gb.name, specialty: gb.specialty, schedule: gb.schedule,
+        contract_type: gb.contract_type, image: gb.image, allowed_services: gb.allowed_services,
+        username: 'gabrielmail', email: 'mailto:Gabriel.Prueba@iCloud.com,', phone: gb.phone });
+    gb = await unBarbero(g.id);
+    ver('al editarlo, el correo queda limpio', gb && gb.email === 'gabriel.prueba@icloud.com', gb && JSON.stringify(gb.email));
+
+    const sg = await j(await fetch(`${BASE}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'gabrielmail', password: 'clave123' }) }));
+    const perfil = await j(await fetch(`${BASE}/api/profile`, { method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sg.token}` },
+        body: JSON.stringify({ email: 'Gabriel <Gabriel.Prueba@icloud.com>\u200b' }) }));
+    gb = await unBarbero(g.id);
+    ver('desde Mi perfil, el correo queda limpio', perfil && perfil.success && gb.email === 'gabriel.prueba@icloud.com',
+        JSON.stringify(perfil) + ' ' + (gb && JSON.stringify(gb.email)));
+
+    await vaciar();
+    await api('POST', '/api/appointments', { barber_id: g.id, client_id: c.id, service_ids: String(srvs[0].id),
+        date: '2027-05-22', time: '12:00', duration: 60, status: 'confirmada', notes: '' });
+    await espera(900);
+    m = await buzon();
+    ver('el aviso le llega a la dirección limpia', m.some(x => x.to === 'gabriel.prueba@icloud.com'), JSON.stringify(m.map(x => x.to)));
+
+    console.log('\n=== 10. SI EL SERVICIO DE CORREOS RECHAZA UNO ===');
+    const r = await j(await api('POST', '/api/barbers', { name: 'Rechazado Prueba', specialty: '', schedule: '',
+        contract_type: String(mods[0].id), username: 'rechazomail', password: 'clave123', email: 'rechazado@icloud.com' }));
+    await vaciar();
+    const citaR = await j(await api('POST', '/api/appointments', { barber_id: r.id, client_id: c.id,
+        service_ids: String(srvs[0].id), date: '2027-05-23', time: '12:00', duration: 60, status: 'confirmada', notes: '' }));
+    ver('la cita se crea igual', citaR && citaR.success, JSON.stringify(citaR));
+    await espera(900);
+    m = await buzon();
+    ver('al cliente le llega igual', m.some(x => x.to === 'lucas@gmail.com'), JSON.stringify(m.map(x => x.to)));
+    const reg = await j(await fetch(BUZON + '/registro'));
+    ver('el registro dice que NO se pudo enviar', reg.some(l => /No se pudo enviar el correo a rechazado@icloud\.com/.test(l)), JSON.stringify(reg));
+    ver('el registro NO dice que se envió', !reg.some(l => /Correo enviado a rechazado/.test(l)), JSON.stringify(reg));
+    ver('el servidor sigue respondiendo', (await api('GET', '/api/barbers')).ok);
 
     console.log(`\n  ${mal === 0 ? 'TODO CORRECTO' : 'HAY FALLAS'}  (${ok} bien, ${mal} mal)`);
     process.exit(mal === 0 ? 0 : 1);
