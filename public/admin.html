@@ -3888,7 +3888,7 @@
                         <button type="button" class="ag-btn ag-btn-extra" style="width: 100%; margin-top: 18px;" onclick="abrirIngresoExtra()"><span id="ico-extra-btn"></span> Ingreso extra</button>
                         <button type="button" class="ag-btn ag-btn-sutil" style="width: 100%; margin-top: 10px;" onclick="abrirNuevaReserva()">Reserva manual o sobrecupo</button>
                         <p class="ag-hint">Toca un bloque libre del horario para reservar directo en esa hora, o una cita para ver su ficha y cambiar su estado.</p>
-                        <p class="ag-hint"><b>Ingreso extra:</b> registra un corte que ya se hizo sin estar agendado. <b>Sobrecupo:</b> dentro de la reserva, permite agendar dos clientes en la misma hora.</p>
+                        <p class="ag-hint"><b>Ingreso extra:</b> registra un servicio u otro cobro (barba, propina) hecho sin estar agendado. <b>Sobrecupo:</b> en "Reserva manual o sobrecupo", permite agendar dos clientes en la misma hora o en una hora pasada.</p>
                     </div>
                 </div>
 
@@ -3963,7 +3963,7 @@
                                     </div>
                                 </div>
 
-                                <div style="margin-top: 12px;">
+                                <div id="res-sobrecupo-wrap" style="margin-top: 12px;">
                         <label
                             style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 0.85em; color: var(--success); background: rgba(46, 204, 113, 0.08); padding: 10px 15px; border-radius: 8px; border: 1px dashed var(--success); margin: 0;">
                             <input type="checkbox" id="res-is-extra" onchange="alternarSobrecupo()"
@@ -5311,7 +5311,9 @@
             renderAgendaCheckboxes();
             const sobSelect = document.getElementById('sob-service');
             if (sobSelect) {
-                sobSelect.innerHTML = '<option value="" disabled selected>Seleccionar Servicio...</option>' + globalServices.map(s => `<option value="${s.id}">${escaparHTML(s.name)} (${formatCLP(s.price)})</option>`).join('');
+                const elegido = sobSelect.value;
+                sobSelect.innerHTML = '<option value="">Ninguno (solo otro cobro)</option>' + globalServices.map(s => `<option value="${s.id}">${escaparHTML(s.name)} (${formatCLP(s.price)})</option>`).join('');
+                if (elegido) sobSelect.value = elegido;
             }
         }
 
@@ -5745,16 +5747,16 @@
 
                     const clientName = document.getElementById('sob-client').value;
                     const serviceId = document.getElementById('sob-service').value;
-                    const reason = document.getElementById('sob-reason').value;
+                    const reason = document.getElementById('sob-reason').value.trim();
+                    const concepto = document.getElementById('sob-concepto').value.trim();
                     const montoExtra = montoDe('sob-monto');
                     const vaCompleto = document.getElementById('sob-completo').checked;
 
-                    // Se puede registrar un servicio del listado, un monto extra, o los dos.
-                    if (!serviceId && montoExtra <= 0) {
-                        alert('Elige el servicio realizado o escribe un monto extra.');
-                        btn.disabled = false; btn.innerText = 'Confirmar Ingreso';
-                        return;
-                    }
+                    // Se puede registrar un servicio del listado, otro cobro escrito a mano, o los dos.
+                    const avisar = (msg) => { alert(msg); btn.disabled = false; btn.innerText = 'Confirmar Ingreso'; };
+                    if (concepto && montoExtra <= 0) return avisar(`Escribe el monto de "${concepto}".`);
+                    if (montoExtra > 0 && !concepto) return avisar('Escribe qué se cobró en "Otro cobro" (ej: arreglo de barba, propina).');
+                    if (!serviceId && montoExtra <= 0) return avisar('Elige un servicio del listado, o escribe otro cobro con su monto.');
 
                     // 1. Crear Cliente Fantasma Rápido
                     const cliRes = await fetch('/api/clients', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: clientName, phone: '', email: '', notes: 'Cliente de Sobrecupo' }) });
@@ -5774,7 +5776,7 @@
                     let falla = '';
 
                     if (serviceId) {
-                        const r = await guardar({ ...base, service_ids: serviceId, notes: `SOBRECUPO: ${reason}` });
+                        const r = await guardar({ ...base, service_ids: serviceId, notes: `SOBRECUPO: ${reason || 'Ingreso extra'}` });
                         if (!r || !r.success) falla = (r && r.error) || 'No se pudo registrar el servicio.';
                     }
 
@@ -5785,7 +5787,7 @@
                         const r = await guardar({
                             ...base, service_ids: '', total_cobrado: montoExtra,
                             sin_comision: vaCompleto ? 1 : 0,
-                            notes: `EXTRA (${etiqueta}): ${reason}`
+                            notes: `EXTRA (${etiqueta}): ${concepto}${reason ? ' · ' + reason : ''}`
                         });
                         if (!r || !r.success) falla = (r && r.error) || 'No se pudo registrar el monto extra.';
                     }
@@ -5915,6 +5917,7 @@
 
         function editAppointment(id) {
             clearAppointmentForm();
+            mostrarOpcionSobrecupo(true);
             abrirModalReserva();
 
             const a = globalAppointments.find(x => x.id === id); editIds.appointment = id;
@@ -6947,14 +6950,21 @@
         }
         function abrirNuevaReserva() {
             clearAppointmentForm();
+            mostrarOpcionSobrecupo(true);
             const filtro = (document.getElementById('ag-filtro-barbero') || {}).value;
             if (filtro && filtro !== 'todos') prepararBarberoEnFormulario(filtro);
             document.getElementById('res-date').value = fechaAgenda() < getTodayDate() ? getTodayDate() : fechaAgenda();
             abrirModalReserva();
             checkAdminAvailability();
         }
+        // El sobrecupo solo se ofrece desde "Reserva manual o sobrecupo" (y al editar).
+        // Al tocar un bloque libre se agenda en esa hora y nada más.
+        function mostrarOpcionSobrecupo(visible) {
+            document.getElementById('res-sobrecupo-wrap').style.display = visible ? '' : 'none';
+        }
         function reservarEnBloque(barberId, fecha, hora) {
             clearAppointmentForm();
+            mostrarOpcionSobrecupo(false);
             prepararBarberoEnFormulario(barberId);
             document.getElementById('res-date').value = fecha;
             document.getElementById('res-time').value = hora;
@@ -6976,6 +6986,8 @@
             // La ventana se abre limpia: sin monto escrito y sin la casilla marcada
             const monto = document.getElementById('sob-monto');
             if (monto) monto.value = '';
+            const concepto = document.getElementById('sob-concepto');
+            if (concepto) concepto.value = '';
             const completo = document.getElementById('sob-completo');
             if (completo) completo.checked = false;
             mostrarOpcionCompleto();
@@ -8130,8 +8142,8 @@ ponerMonto('exp-amount', e.amount);
                 <span id="ico-extra"></span> Ingreso Extra</h3>
             <p
                 style="font-size: 0.75em; color: var(--text-muted); margin-top: 0; margin-bottom: 20px; line-height: 1.4;">
-                Registra atenciones fuera de agenda. El precio del servicio queda bloqueado al oficial; el monto
-                extra lo escribes tú.</p>
+                Registra lo que se cobró fuera de la agenda: un servicio del listado, otro cobro que escribes tú
+                (arreglo de barba, propina, producto), o los dos.</p>
 
             <form id="form-sobrecupo" style="text-align: left;">
                 <div class="admin-only">
@@ -8143,18 +8155,20 @@ ponerMonto('exp-amount', e.amount);
 
                 <label
                     style="color: var(--success); font-size: 0.8em; margin-top: 10px; display:block; font-weight: 600;">Servicio
-                    Realizado</label>
+                    del listado (opcional)</label>
                 <select id="sob-service" style="margin-top: 5px;"></select>
 
                 <label
-                    style="color: var(--success); font-size: 0.8em; margin-top: 14px; display:block; font-weight: 600;">Monto
-                    extra (opcional)</label>
+                    style="color: var(--success); font-size: 0.8em; margin-top: 14px; display:block; font-weight: 600;">Otro
+                    cobro (opcional)</label>
+                <input type="text" id="sob-concepto" maxlength="80"
+                    placeholder="¿Qué se cobró? Ej: arreglo de barba, propina" style="margin-top: 5px;">
                 <input type="text" id="sob-monto" inputmode="numeric"
                     oninput="formatearMonto(this); mostrarOpcionCompleto()"
-                    placeholder="Ej: 3.000" style="margin-top: 5px;">
+                    placeholder="Monto. Ej: 3.000" style="margin-top: 8px;">
                 <small style="display:block; color: var(--text-muted); font-size: 0.74em; margin-top: 4px; line-height: 1.45;">
-                    Para un cobro que se suma en la silla y no está en el listado de servicios. Se registra aparte,
-                    sin tocar la cita ya agendada.
+                    Para lo que no está en el listado de servicios, o algo que se suma a un servicio. Se registra
+                    aparte, sin tocar la cita ya agendada.
                 </small>
 
                 <label id="sob-completo-wrap"
@@ -8168,8 +8182,9 @@ ponerMonto('exp-amount', e.amount);
                 </label>
 
                 <label
-                    style="color: var(--success); font-size: 0.8em; margin-top: 14px; display:block; font-weight: 600;">Justificación</label>
-                <input type="text" id="sob-reason" placeholder="Ej: Llegó junto al hermano, corte express" required
+                    style="color: var(--success); font-size: 0.8em; margin-top: 14px; display:block; font-weight: 600;">Comentario
+                    (opcional)</label>
+                <input type="text" id="sob-reason" placeholder="Ej: Llegó junto al hermano, corte express"
                     style="margin-top: 5px;">
 
                 <button type="submit"

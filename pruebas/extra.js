@@ -112,6 +112,29 @@ const pesos = (n) => '$' + Number(n).toLocaleString('es-CL');
     r = await resumen();
     ver('por eso todavía no suma a la caja', r.total_sales === 42000, pesos(r.total_sales));
 
+    console.log('\n=== 8. INGRESO EXTRA SIN SERVICIO DEL LISTADO (lo que manda el panel) ===');
+    // Caso real: un cliente pidió solo arreglo de barba, que no está en el listado.
+    const barba = await nueva({ barber_id: b1.id, client_id: cli.id, service_ids: '', total_cobrado: 5000,
+        sin_comision: 0, date: hoy, time: '19:00', duration: 30, status: 'atendida',
+        notes: 'EXTRA (con comisión): Arreglo de barba' });
+    ver('se registra solo el otro cobro', barba && barba.success, JSON.stringify(barba));
+    r = await resumen();
+    ver('vendido = 47.000', r.total_sales === 47000, pesos(r.total_sales));
+    ver('comisión = 16.000 (14.000 + 40% de 5.000)', Math.round(r.shop_profit) === 16000, pesos(r.shop_profit));
+    const filaBarba = (await citas()).find(a => a.id === barba.id);
+    ver('guarda de qué fue el cobro', String(filaBarba.notes).includes('Arreglo de barba'), filaBarba.notes);
+
+    console.log('\n=== 9. SERVICIO + PROPINA COMPLETA AL BARBERO ===');
+    const conServicio = await nueva({ barber_id: b1.id, client_id: cli.id, service_ids: String(srv.id),
+        date: hoy, time: '19:30', duration: 30, status: 'atendida', notes: 'SOBRECUPO: Ingreso extra' });
+    const propina = await nueva({ barber_id: b1.id, client_id: cli.id, service_ids: '', total_cobrado: 2000,
+        sin_comision: 1, date: hoy, time: '19:30', duration: 30, status: 'atendida',
+        notes: 'EXTRA (completo al barbero): Propina' });
+    ver('se registran los dos', conServicio && conServicio.success && propina && propina.success);
+    r = await resumen();
+    ver('vendido = 64.000', r.total_sales === 64000, pesos(r.total_sales));
+    ver('comisión = 22.000: solo sube por el servicio, no por la propina', Math.round(r.shop_profit) === 22000, pesos(r.shop_profit));
+
     console.log(`\n  ${mal === 0 ? 'TODO CORRECTO' : 'HAY FALLAS'}  (${ok} bien, ${mal} mal)`);
     process.exit(mal === 0 ? 0 : 1);
 })();
