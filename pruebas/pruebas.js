@@ -2,6 +2,16 @@
 const BASE = 'http://127.0.0.1:4071';
 const CFG = require(process.env.KOS_CONFIG);
 let ok = 0, mal = 0;
+// Las reservas públicas tienen que ser a futuro: se calcula el próximo día de la
+// semana pedido (0 = domingo ... 6 = sábado), siempre desde mañana en adelante.
+// Antes la fecha estaba escrita fija y la prueba empezó a fallar cuando ese día pasó.
+function proximoDia(diaSemana) {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  while (d.getDay() !== diaSemana) d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+const LUNES = proximoDia(1);
 const fallos = [];
 
 function check(nombre, condicion, detalle = '') {
@@ -83,18 +93,18 @@ async function api(metodo, ruta, cuerpo, token) {
   check('el mismo servicio dos veces se cobra dos veces', hoy3.d.total_sales === 24000, 'dio ' + hoy3.d.total_sales);
 
   console.log('\n=== 5. RESERVA PÚBLICA ===');
-  const basura = await api('POST', '/api/public/appointments', { barber_id: bar.d.id, service_ids: 'abc', date: '2026-10-05', time: '11:00', duration: 60, client_name: 'Test', client_phone: '+56911112222', client_email: 't@t.cl' });
+  const basura = await api('POST', '/api/public/appointments', { barber_id: bar.d.id, service_ids: 'abc', date: LUNES, time: '11:00', duration: 60, client_name: 'Test', client_phone: '+56911112222', client_email: 't@t.cl' });
   check('rechaza servicios inválidos', basura.status === 400, 'status ' + basura.status);
   const sigueViva = await api('GET', '/api/appointments', null, T);
   check('la agenda sigue cargando después del intento', sigueViva.status === 200 && Array.isArray(sigueViva.d));
 
-  const xss = await api('POST', '/api/public/appointments', { barber_id: bar.d.id, service_ids: String(srv.d.id), date: '2026-10-05', time: '11:00', duration: 15, client_name: '<img src=x onerror=alert(1)>', client_phone: '+56922223333', client_email: 'x@x.cl' });
+  const xss = await api('POST', '/api/public/appointments', { barber_id: bar.d.id, service_ids: String(srv.d.id), date: LUNES, time: '11:00', duration: 15, client_name: '<img src=x onerror=alert(1)>', client_phone: '+56922223333', client_email: 'x@x.cl' });
   check('acepta la reserva legítima', xss.status === 200, JSON.stringify(xss.d).slice(0, 90));
   const clientes = await api('GET', '/api/clients', null, T);
   const guardado = (clientes.d || []).find(c => String(c.phone) === '+569 2222 3333');
   check('el nombre queda limpio, sin signos peligrosos', guardado && !/[<>]/.test(guardado.name), guardado && guardado.name);
   const citas = await api('GET', '/api/appointments', null, T);
-  const webCita = (citas.d || []).find(c => c.date === '2026-10-05' && c.time === '11:00');
+  const webCita = (citas.d || []).find(c => c.date === LUNES && c.time === '11:00');
   check('la duración la pone el servidor, no el navegador', webCita && webCita.duration === 60, 'quedó ' + (webCita && webCita.duration));
 
   console.log('\n=== 6. MEMBRESÍA ===');

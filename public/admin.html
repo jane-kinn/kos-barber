@@ -5624,7 +5624,12 @@
             checkAdminAvailability();
         });
 
+        // Varias revisiones pueden correr a la vez (cambiar barbero, fecha, sobrecupo).
+        // Solo la última dibuja las horas: si una más vieja termina después, pisaba
+        // la hora ya elegida (pasaba al tocar un bloque libre de la agenda).
+        var turnoDisponibilidad = 0;
         async function checkAdminAvailability() {
+            const miTurno = ++turnoDisponibilidad;
             const barber_id = currentUserRole === 'barber' ? currentBarberId : document.getElementById('res-barber').value;
             const date = document.getElementById('res-date').value;
             const timeContainer = document.getElementById('admin-time-container');
@@ -5650,6 +5655,7 @@
 
             const res = await fetch(`/api/public/booked-times?barber_id=${barber_id}&date=${date}`);
             const bookedData = comoLista(await res.json());
+            if (miTurno !== turnoDisponibilidad) return;
 
             const todayStr = getTodayDate();
             const now = new Date();

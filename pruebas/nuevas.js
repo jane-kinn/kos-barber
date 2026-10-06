@@ -1,5 +1,15 @@
 const B='http://127.0.0.1:4072'; const C=require(process.env.KOS_CONFIG);
 let ok=0, mal=0;
+// Las reservas públicas tienen que ser a futuro: se calcula el próximo día de la
+// semana pedido (0 = domingo ... 6 = sábado), siempre desde mañana en adelante.
+// Antes la fecha estaba escrita fija y la prueba empezó a fallar cuando ese día pasó.
+function proximoDia(diaSemana) {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  while (d.getDay() !== diaSemana) d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+const LUNES = proximoDia(1), SABADO = proximoDia(6);
 const chk=(n,c,d='')=>{ if(c){ok++;console.log('  OK    '+n);} else {mal++;console.log('  FALLA '+n+(d?' -> '+d:''));} };
 const api=async(m,r,b,t)=>{const h={'Content-Type':'application/json'};if(t)h.Authorization='Bearer '+t;
  const x=await fetch(B+r,{method:m,headers:h,body:b?JSON.stringify(b):undefined});
@@ -37,16 +47,16 @@ const api=async(m,r,b,t)=>{const h={'Content-Type':'application/json'};if(t)h.Au
  const cat2=await api('GET','/api/public/catalogo');
  const bb2=(cat2.d.barbers||[])[0];
  chk('el bloqueo viaja a la página pública', bb2.horario.fijos && bb2.horario.fijos[0].nombre==='Almuerzo');
- // lunes 2026-10-05 a las 13:00 -> debe rechazarse
+ // el próximo lunes a las 13:00 -> debe rechazarse
  const r1=await api('POST','/api/public/appointments',{barber_id:b1.d.id,service_ids:String(s1.d.id),
-   date:'2026-10-05',time:'13:00',duration:60,client_name:'Test',client_phone:'+56911112222',client_email:'t@t.cl'});
+   date:LUNES,time:'13:00',duration:60,client_name:'Test',client_phone:'+56911112222',client_email:'t@t.cl'});
  chk('la web NO deja reservar dentro del almuerzo', r1.s===400, 'status '+r1.s+' '+JSON.stringify(r1.d).slice(0,70));
  const r2=await api('POST','/api/public/appointments',{barber_id:b1.d.id,service_ids:String(s1.d.id),
-   date:'2026-10-05',time:'15:00',duration:60,client_name:'Test2',client_phone:'+56922223333',client_email:'t2@t.cl'});
+   date:LUNES,time:'15:00',duration:60,client_name:'Test2',client_phone:'+56922223333',client_email:'t2@t.cl'});
  chk('sí deja reservar fuera del almuerzo', r2.s===200, 'status '+r2.s+' '+JSON.stringify(r2.d).slice(0,70));
- // domingo 2026-10-04 no está en los días del bloqueo
+ // el sábado no está en los días del bloqueo
  const r3=await api('POST','/api/public/appointments',{barber_id:b1.d.id,service_ids:String(s1.d.id),
-   date:'2026-10-10',time:'13:00',duration:60,client_name:'Test3',client_phone:'+56933334444',client_email:'t3@t.cl'});
+   date:SABADO,time:'13:00',duration:60,client_name:'Test3',client_phone:'+56933334444',client_email:'t3@t.cl'});
  chk('el sábado (sin bloqueo) sí se puede a las 13:00', r3.s===200, 'status '+r3.s+' '+JSON.stringify(r3.d).slice(0,70));
  const malo=await api('PUT','/api/barbers/'+b1.d.id+'/horario',{...hor,
    fijos:[{nombre:'X',inicio:'14:00',fin:'13:00',dias:[1]}]},T);
