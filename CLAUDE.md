@@ -213,8 +213,11 @@ La base de datos real (`src/barberia.sqlite`) y el `config.js` real viven solo a
   (la llave privada en base64). **Nunca** se muestra, se copia al chat, se guarda en un
   archivo del proyecto ni se sube a GitHub. Al empezar se escribe en `~/.ssh/kos_deploy`
   con permisos 600, y nada más.
-- La huella del servidor queda fija en `~/.ssh/known_hosts`. Si algún día SSH avisa que
-  la huella cambió, **no se sigue**: se le avisa a Alejandro.
+- La huella del servidor (entregada por Alejandro el 7 de octubre de 2026) es:
+  `SHA256:y0haQ/rkCq6F5WajOMf1Z2/XQrOrjBnU92RrZeeplBA` (ED25519, `root@kronos-server`).
+  Antes de la primera conexión de cada sesión se compara con `ssh-keyscan` y se guarda
+  en `~/.ssh/known_hosts`. Si no coincide, o si algún día SSH avisa que la huella
+  cambió, **no se sigue**: se le avisa a Alejandro.
 - Alejandro puede quitarle el acceso cuando quiera borrando la línea `claude-kos-deploy`
   de `~/.ssh/authorized_keys` en el servidor.
 
