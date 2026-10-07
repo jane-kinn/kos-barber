@@ -31,9 +31,14 @@ cliente). **No sabe programar.** Esto define cómo se trabaja con él:
 
 1. Qué cambió, en dos o tres frases simples.
 2. Qué probaste y el resultado (una tabla corta va bien).
-3. **El comando de respaldo** (sección "Subir al servidor" más abajo). Siempre primero.
-4. **Los comandos para subir**, solo con las líneas de los archivos que cambiaron,
-   listos para copiar y pegar. Si cambió `server.js`, incluye el reinicio con pm2.
+3. **Qué archivos se subirían** y si hay que reiniciar el sistema (solo si cambió `server.js`).
+4. **Pídele autorización para subirlo** y espera. Desde octubre de 2026 la subida al
+   servidor la haces tú (respaldo incluido), siguiendo "Subir al servidor" más abajo.
+   Alejandro ya no escribe comandos, pero **nada se sube sin que él lo autorice
+   claramente en el chat para ESE cambio** ("sí, súbelo", "autorizo"). Una autorización
+   no sirve para el cambio siguiente. Si no hay respuesta clara, no se sube.
+5. Después de subir, avísale: carpeta del respaldo, qué se subió, la revisión de que
+   el sistema quedó funcionando, y cómo volver atrás si hiciera falta.
 
 ---
 
@@ -189,45 +194,94 @@ la página en un navegador, en tamaño celular (390 px de ancho) y computador.
 ## Subir al servidor
 
 Servidor: DigitalOcean, `root@165.22.184.191`, carpeta `~/kos-barber/` (con `public/`
-y `src/` igual que aquí), corriendo con pm2 detrás de nginx y Cloudflare. Se entra
-con contraseña, así que los comandos los corre Alejandro desde PowerShell en su PC.
-La base de datos real y el `config.js` real viven solo ahí.
+y `src/` igual que aquí), corriendo con pm2 detrás de nginx y Cloudflare.
+La base de datos real (`src/barberia.sqlite`) y el `config.js` real viven solo ahí.
 
-**1. Respaldo (siempre primero).** Cambia la fecha por la del día:
+### Quién sube y cuándo
+
+- **Sube Claude**, solo después de que Alejandro lo autorice claramente para ese cambio.
+- Antes de pedir la autorización: todas las pruebas en verde, revisión en el navegador
+  (celular 390 px y computador), y el cambio guardado y subido a GitHub.
+- Excepción: si una subida deja el sistema caído o con errores, se **vuelve atrás de
+  inmediato** (ver "Volver atrás") y se le explica. No se espera autorización para eso,
+  porque hay citas y plata en juego.
+
+### El acceso
+
+- Claude entra con una llave SSH propia (no con la contraseña de root). La llave está
+  guardada en la configuración del entorno de Claude, en la variable `KOS_SSH_KEY_B64`
+  (la llave privada en base64). **Nunca** se muestra, se copia al chat, se guarda en un
+  archivo del proyecto ni se sube a GitHub. Al empezar se escribe en `~/.ssh/kos_deploy`
+  con permisos 600, y nada más.
+- La huella del servidor queda fija en `~/.ssh/known_hosts`. Si algún día SSH avisa que
+  la huella cambió, **no se sigue**: se le avisa a Alejandro.
+- Alejandro puede quitarle el acceso cuando quiera borrando la línea `claude-kos-deploy`
+  de `~/.ssh/authorized_keys` en el servidor.
+
+### Pasos de cada subida (en este orden, sin saltarse ninguno)
+
+**1. Revisar que el servidor esté como se espera.** Comparar los archivos que se van a
+reemplazar con la versión anterior en GitHub. Si el del servidor es distinto (alguien lo
+cambió a mano), **parar** y preguntarle a Alejandro: no se pisa trabajo que no está en git.
+Revisar también que `admin.html` pese unos 450 KB e `index.html` unos 50 KB, en el
+servidor y en lo que se va a subir.
+
+**2. Respaldo (siempre primero).** Una carpeta nueva por subida, con fecha Y hora, para
+no pisar un respaldo anterior del mismo día:
 
 ```
-ssh root@165.22.184.191 "pm2 stop all && mkdir -p ~/respaldos/2026-10-03 && cp -a ~/kos-barber/public ~/kos-barber/src ~/respaldos/2026-10-03/ && pm2 start all && ls -la ~/respaldos/2026-10-03/src/"
+ssh root@165.22.184.191 "pm2 stop all && R=~/respaldos/\$(TZ=America/Santiago date +%Y-%m-%d_%H%M) && mkdir -p \$R && cp -a ~/kos-barber/public ~/kos-barber/src \$R/ && pm2 start all && ls -la \$R/src/"
 ```
 
-Detiene el sistema unos dos segundos para que la base se copie entera.
+(La hora va con la de Chile, y el `\$` hace que la calcule el servidor, no este equipo.)
+Detiene el sistema unos dos segundos para que la base se copie entera. Confirmar en la
+salida que el respaldo tiene `barberia.sqlite` y `config.js` con tamaño mayor a cero, y
+que pm2 volvió a quedar `online`. Si algo de eso falla, **no se sube nada**.
 
-**2. Traer los cambios a su PC y subirlos** (solo las líneas de lo que cambió):
+**3. Subir solo los archivos que cambiaron**, primero con nombre temporal y después
+renombrándolo, para que nadie cargue un archivo a medio copiar:
 
 ```
-cd C:\Users\ByThe\kos-barber
-git pull
-scp public\admin.html root@165.22.184.191:~/kos-barber/public/
-scp public\index.html root@165.22.184.191:~/kos-barber/public/
-scp src\server.js root@165.22.184.191:~/kos-barber/src/
+scp public/admin.html root@165.22.184.191:~/kos-barber/public/admin.html.nuevo
+ssh root@165.22.184.191 "mv ~/kos-barber/public/admin.html.nuevo ~/kos-barber/public/admin.html"
 ```
 
-**3. Reiniciar** (solo si cambió `server.js`):
+**Nunca** se sube `config.js`, una base de datos (`*.sqlite`), `node_modules` ni la
+carpeta `pruebas/`.
+
+**4. Reiniciar** (solo si cambió `server.js`):
 
 ```
 ssh root@165.22.184.191 "pm2 restart all && pm2 logs --lines 20 --nostream"
 ```
 
-Si solo cambian archivos de `public/`, no hace falta reiniciar: basta con recargar
-la página (Ctrl+F5) o cerrar y abrir la app.
+**5. Revisar que quedó funcionando:** `pm2 status` en `online`, sin errores nuevos en los
+registros, y que https://kosbarberstudio.cl/agenda y https://kosbarberstudio.cl/administracion
+respondan. Revisar también que el archivo subido en el servidor sea idéntico al de GitHub.
 
-**Volver atrás** si algo sale mal:
+**6. Dejar registro** en el servidor, en `~/respaldos/registro.txt`: fecha y hora, carpeta
+del respaldo, commit de GitHub y archivos subidos. Así siempre se sabe qué versión está
+corriendo.
+
+### Volver atrás
+
+Se devuelven **solo los archivos de código que se subieron**, nunca la base de datos:
+la base del respaldo no tiene las citas y ventas que llegaron después, así que restaurarla
+borraría datos reales. Ejemplo (cambiar la carpeta por la del respaldo de esa subida):
 
 ```
-ssh root@165.22.184.191 "pm2 stop all && cp -a ~/respaldos/2026-10-03/public ~/respaldos/2026-10-03/src ~/kos-barber/ && pm2 start all"
+ssh root@165.22.184.191 "cp -a ~/respaldos/2026-10-07_1530/public/admin.html ~/kos-barber/public/ && cp -a ~/respaldos/2026-10-07_1530/src/server.js ~/kos-barber/src/ && pm2 restart all"
 ```
 
-**Nunca** subas `config.js` ni una base de datos al servidor: pisarías las claves y
-los datos reales.
+Restaurar `barberia.sqlite` desde un respaldo solo con autorización expresa de Alejandro,
+y explicándole antes qué datos se perderían.
+
+### Si Claude no puede conectarse
+
+Si falta la llave o la red no deja pasar, se le dice a Alejandro y se le entregan los
+mismos pasos como comandos para PowerShell, como antes (desde `C:\Users\ByThe\kos-barber`,
+con `git pull` y `scp public\admin.html root@165.22.184.191:~/kos-barber/public/`).
+Él entra con su contraseña.
 
 ---
 
