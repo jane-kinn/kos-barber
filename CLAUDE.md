@@ -33,7 +33,8 @@ cliente). **No sabe programar.** Esto define cómo se trabaja con él:
 2. Qué probaste y el resultado (una tabla corta va bien).
 3. **Qué archivos se subirían** y si hay que reiniciar el sistema (solo si cambió `server.js`).
 4. **Pídele autorización para subirlo** y espera. Desde octubre de 2026 la subida al
-   servidor la haces tú (respaldo incluido), siguiendo "Subir al servidor" más abajo.
+   servidor la haces tú con la receta de GitHub (respaldo incluido), siguiendo
+   "Subir al servidor" más abajo.
    Alejandro ya no escribe comandos, pero **nada se sube sin que él lo autorice
    claramente en el chat para ESE cambio** ("sí, súbelo", "autorizo"). Una autorización
    no sirve para el cambio siguiente. Si no hay respuesta clara, no se sube.
@@ -203,88 +204,93 @@ La base de datos real (`src/barberia.sqlite`) y el `config.js` real viven solo a
 - Antes de pedir la autorización: todas las pruebas en verde, revisión en el navegador
   (celular 390 px y computador), y el cambio guardado y subido a GitHub.
 - Excepción: si una subida deja el sistema caído o con errores, se **vuelve atrás de
-  inmediato** (ver "Volver atrás") y se le explica. No se espera autorización para eso,
-  porque hay citas y plata en juego.
+  inmediato** y se le explica. No se espera autorización para eso, porque hay citas y
+  plata en juego. (La receta ya lo hace sola; ver abajo.)
+
+### Cómo se sube: la receta de GitHub
+
+Las sesiones de Claude en la nube no pueden conectarse por SSH (solo salen por web), así
+que la subida la hace **GitHub Actions** con la receta
+`.github/workflows/subir-al-servidor.yml`, que corre `.github/scripts/subir.sh`.
+Claude la echa a andar con la herramienta de GitHub (`actions_run_trigger`, método
+`run_workflow`, `workflow_id: subir-al-servidor.yml`, `ref: main`) y lee el resultado
+(`actions_list` / `get_job_logs`). La receta **nunca** corre sola al guardar cambios.
+
+Tiene tres modos (`modo`), más `archivos` (separados por espacio) y `respaldo`:
+
+- **`revisar`**: solo mira. Estado de pm2, espacio en disco, últimos respaldos y subidas,
+  y si los archivos del servidor coinciden con alguna versión de GitHub. No cambia nada.
+  Úsalo antes de pedir autorización, para saber qué hay en el servidor.
+- **`subir`**: solo desde la rama `main`. Hace, en orden y sin saltarse nada:
+  1. Corre todas las pruebas automáticas. Si una falla, no sigue.
+  2. Revisa la lista: solo acepta `public/...`, `src/server.js` y `src/revisar-*.js`.
+     **Nunca** `config.js`, bases de datos, `node_modules` ni `pruebas/`.
+  3. Revisa tamaños: `admin.html` entre 300 y 900 KB, `index.html` entre 20 y 200 KB, y
+     que no sean el mismo archivo.
+  4. Compara cada archivo del servidor con todas las versiones de GitHub (también
+     aceptando saltos de línea de Windows). Si alguno no coincide, alguien lo cambió a
+     mano: **para** sin tocar nada, y hay que preguntarle a Alejandro.
+  5. Revisa que la agenda y el panel respondan ANTES de subir; si no, para.
+  6. Respaldo: detiene pm2 unos segundos, copia `public/` y `src/` completos a
+     `~/respaldos/AAAA-MM-DD_HHMMSS` (hora de Chile), vuelve a encender pm2 pase lo que
+     pase, y confirma que el respaldo trae `barberia.sqlite` y `config.js` y que pm2
+     quedó `online`. Si algo falla, no sube nada.
+  7. Sube cada archivo con nombre temporal (`.nuevo`), confirma que llegó idéntico, y
+     recién ahí los reemplaza todos.
+  8. Si cambió `src/server.js`, reinicia pm2 y muestra los últimos registros.
+  9. Comprueba: pm2 `online`, https://kosbarberstudio.cl/agenda y `/administracion`
+     responden, y lo del servidor es idéntico a GitHub.
+  10. Si la comprobación falla, **vuelve atrás sola**: devuelve solo los archivos subidos
+      desde el respaldo recién hecho (nunca la base de datos), reinicia si hace falta y
+      vuelve a comprobar.
+  11. Deja registro en `~/respaldos/registro.txt` (fecha, respaldo, commit, archivos y
+      enlace a la ejecución).
+- **`volver_atras`**: devuelve los `archivos` indicados desde la carpeta `respaldo`
+  (ej: `2026-10-09_153012`). Antes respalda lo que hay ahora, así que también se puede
+  deshacer. Nunca devuelve la base de datos.
+
+### Pasos de Claude en cada subida
+
+1. Cambio terminado, probado y subido a GitHub en la rama de trabajo.
+2. Correr `revisar` con los archivos que cambiaron, para ver qué hay en el servidor.
+3. Pedirle autorización a Alejandro (qué cambió, qué archivos, si se reinicia).
+4. Con la autorización: pasar el cambio a `main` y correr `subir` con esos archivos.
+5. Leer el resultado completo y contárselo: carpeta del respaldo, qué se subió, la
+   comprobación, y que para volver atrás basta con que lo pida (`volver_atras`).
+6. Si la receta se detuvo o volvió atrás, explicarle por qué con palabras simples. No
+   reintentar a ciegas.
 
 ### El acceso
 
-- Claude entra con una llave SSH propia (no con la contraseña de root). La llave está
-  guardada en la configuración del entorno de Claude, en la variable `KOS_SSH_KEY_B64`
-  (la llave privada en base64). **Nunca** se muestra, se copia al chat, se guarda en un
-  archivo del proyecto ni se sube a GitHub. Al empezar se escribe en `~/.ssh/kos_deploy`
-  con permisos 600, y nada más.
-- La huella del servidor (entregada por Alejandro el 7 de octubre de 2026) es:
+- La llave SSH `claude-kos-deploy` está guardada como secreto de GitHub
+  (`KOS_SSH_KEY_B64`, en Settings > Secrets and variables > Actions). Nadie la puede
+  volver a ver, ni Claude. La receta la usa y la borra al terminar. **Nunca** se pide
+  ni se pega en el chat.
+- La huella del servidor (entregada por Alejandro el 7 de octubre de 2026) es
   `SHA256:y0haQ/rkCq6F5WajOMf1Z2/XQrOrjBnU92RrZeeplBA` (ED25519, `root@kronos-server`).
-  Antes de la primera conexión de cada sesión se compara con `ssh-keyscan` y se guarda
-  en `~/.ssh/known_hosts`. Si no coincide, o si algún día SSH avisa que la huella
-  cambió, **no se sigue**: se le avisa a Alejandro.
-- Alejandro puede quitarle el acceso cuando quiera borrando la línea `claude-kos-deploy`
-  de `~/.ssh/authorized_keys` en el servidor.
+  La receta la compara antes de conectarse. Si no coincide, **no sigue**: avisar a
+  Alejandro y no tocar la receta para "hacerla pasar".
+- Alejandro puede quitar el acceso cuando quiera borrando la línea `claude-kos-deploy`
+  de `~/.ssh/authorized_keys` en el servidor, o borrando el secreto en GitHub.
 
-### Pasos de cada subida (en este orden, sin saltarse ninguno)
+### Volver atrás a mano (regla)
 
-**1. Revisar que el servidor esté como se espera.** Comparar los archivos que se van a
-reemplazar con la versión anterior en GitHub. Si el del servidor es distinto (alguien lo
-cambió a mano), **parar** y preguntarle a Alejandro: no se pisa trabajo que no está en git.
-Revisar también que `admin.html` pese unos 450 KB e `index.html` unos 50 KB, en el
-servidor y en lo que se va a subir.
+Se devuelven **solo los archivos de código**, nunca la base de datos: la base del
+respaldo no tiene las citas y ventas que llegaron después, así que restaurarla borraría
+datos reales. Restaurar `barberia.sqlite` desde un respaldo solo con autorización
+expresa de Alejandro, explicándole antes qué datos se perderían.
 
-**2. Respaldo (siempre primero).** Una carpeta nueva por subida, con fecha Y hora, para
-no pisar un respaldo anterior del mismo día:
+### Si la receta no funciona
 
-```
-ssh root@165.22.184.191 "pm2 stop all && R=~/respaldos/\$(TZ=America/Santiago date +%Y-%m-%d_%H%M) && mkdir -p \$R && cp -a ~/kos-barber/public ~/kos-barber/src \$R/ && pm2 start all && ls -la \$R/src/"
-```
-
-(La hora va con la de Chile, y el `\$` hace que la calcule el servidor, no este equipo.)
-Detiene el sistema unos dos segundos para que la base se copie entera. Confirmar en la
-salida que el respaldo tiene `barberia.sqlite` y `config.js` con tamaño mayor a cero, y
-que pm2 volvió a quedar `online`. Si algo de eso falla, **no se sube nada**.
-
-**3. Subir solo los archivos que cambiaron**, primero con nombre temporal y después
-renombrándolo, para que nadie cargue un archivo a medio copiar:
+Se le dice a Alejandro y se le entregan los pasos como comandos para PowerShell, como
+antes (él entra con su contraseña), desde `C:\Users\ByThe\kos-barber`:
 
 ```
-scp public/admin.html root@165.22.184.191:~/kos-barber/public/admin.html.nuevo
-ssh root@165.22.184.191 "mv ~/kos-barber/public/admin.html.nuevo ~/kos-barber/public/admin.html"
+ssh root@165.22.184.191 "pm2 stop all && R=~/respaldos/\$(TZ=America/Santiago date +%Y-%m-%d_%H%M%S) && mkdir -p \$R && cp -a ~/kos-barber/public ~/kos-barber/src \$R/ ; pm2 start all && ls -la \$R/src/"
+git pull
+scp public\admin.html root@165.22.184.191:~/kos-barber/public/
+ssh root@165.22.184.191 "pm2 restart all && pm2 logs --lines 20 --nostream"     (solo si cambió server.js)
 ```
-
-**Nunca** se sube `config.js`, una base de datos (`*.sqlite`), `node_modules` ni la
-carpeta `pruebas/`.
-
-**4. Reiniciar** (solo si cambió `server.js`):
-
-```
-ssh root@165.22.184.191 "pm2 restart all && pm2 logs --lines 20 --nostream"
-```
-
-**5. Revisar que quedó funcionando:** `pm2 status` en `online`, sin errores nuevos en los
-registros, y que https://kosbarberstudio.cl/agenda y https://kosbarberstudio.cl/administracion
-respondan. Revisar también que el archivo subido en el servidor sea idéntico al de GitHub.
-
-**6. Dejar registro** en el servidor, en `~/respaldos/registro.txt`: fecha y hora, carpeta
-del respaldo, commit de GitHub y archivos subidos. Así siempre se sabe qué versión está
-corriendo.
-
-### Volver atrás
-
-Se devuelven **solo los archivos de código que se subieron**, nunca la base de datos:
-la base del respaldo no tiene las citas y ventas que llegaron después, así que restaurarla
-borraría datos reales. Ejemplo (cambiar la carpeta por la del respaldo de esa subida):
-
-```
-ssh root@165.22.184.191 "cp -a ~/respaldos/2026-10-07_1530/public/admin.html ~/kos-barber/public/ && cp -a ~/respaldos/2026-10-07_1530/src/server.js ~/kos-barber/src/ && pm2 restart all"
-```
-
-Restaurar `barberia.sqlite` desde un respaldo solo con autorización expresa de Alejandro,
-y explicándole antes qué datos se perderían.
-
-### Si Claude no puede conectarse
-
-Si falta la llave o la red no deja pasar, se le dice a Alejandro y se le entregan los
-mismos pasos como comandos para PowerShell, como antes (desde `C:\Users\ByThe\kos-barber`,
-con `git pull` y `scp public\admin.html root@165.22.184.191:~/kos-barber/public/`).
-Él entra con su contraseña.
 
 ---
 

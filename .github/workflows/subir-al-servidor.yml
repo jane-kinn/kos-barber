@@ -1,0 +1,99 @@
+# =====================================================================
+#  SUBIR AL SERVIDOR
+#  Solo se echa a andar a mano (Claude, después de que Alejandro lo
+#  autoriza en el chat). Nunca corre solo al guardar cambios.
+#  Los pasos están en .github/scripts/subir.sh y en el CLAUDE.md.
+#
+#  Necesita el secreto KOS_SSH_KEY_B64 (la llave "claude-kos-deploy" en
+#  base64), guardado en GitHub: Settings > Secrets and variables > Actions.
+# =====================================================================
+name: Subir al servidor
+run-name: "${{ inputs.modo }} ${{ inputs.archivos }} ${{ inputs.respaldo }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "revisar (solo mira), subir, o volver_atras"
+        required: true
+        default: revisar
+        type: choice
+        options: [revisar, subir, volver_atras]
+      archivos:
+        description: "Archivos separados por espacio, ej: public/admin.html src/server.js"
+        required: false
+        default: ""
+      respaldo:
+        description: "Solo para volver_atras: carpeta del respaldo, ej: 2026-10-09_153012"
+        required: false
+        default: ""
+
+# Nunca dos subidas al mismo tiempo
+concurrency:
+  group: servidor-produccion
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  servidor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Pruebas automáticas (solo al subir)
+        if: inputs.modo == 'subir'
+        run: |
+          npm ci
+          node pruebas/correr.js
+
+      - name: Preparar la llave y verificar la huella del servidor
+        env:
+          LLAVE: ${{ secrets.KOS_SSH_KEY_B64 }}
+          SERVIDOR_IP: 165.22.184.191
+          HUELLA: SHA256:y0haQ/rkCq6F5WajOMf1Z2/XQrOrjBnU92RrZeeplBA
+        run: |
+          set -euo pipefail
+          [ -n "$LLAVE" ] || { echo "Falta el secreto KOS_SSH_KEY_B64 en GitHub."; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s' "$LLAVE" | tr -d ' \r\n' | base64 -d | tr -d '\r' > ~/.ssh/kos_deploy
+          chmod 600 ~/.ssh/kos_deploy
+          ssh-keygen -y -P '' -f ~/.ssh/kos_deploy > /dev/null 2>&1 \
+            || { echo "La llave guardada no sirve (¿se copió mal o tiene contraseña?)."; exit 1; }
+          echo "Llave cargada: $(ssh-keygen -lf ~/.ssh/kos_deploy | awk '{print $2, $3}')"
+          ssh-keyscan -T 20 -t ed25519 "$SERVIDOR_IP" 2>/dev/null > ~/.ssh/known_hosts_kos
+          VISTA=$(ssh-keygen -lf ~/.ssh/known_hosts_kos | awk '{print $2}')
+          if [ "$VISTA" != "$HUELLA" ]; then
+            echo "LA HUELLA DEL SERVIDOR NO COINCIDE (llegó: ${VISTA:-nada}). No se sigue."
+            exit 1
+          fi
+          echo "Huella del servidor verificada: $VISTA"
+
+      - name: Revisar, subir o volver atrás
+        env:
+          MODO: ${{ inputs.modo }}
+          ARCHIVOS: ${{ inputs.archivos }}
+          RESPALDO: ${{ inputs.respaldo }}
+          SERVIDOR: root@165.22.184.191
+          URL_PUBLICA: https://kosbarberstudio.cl
+          SSH_OPTS: >-
+            -i /home/runner/.ssh/kos_deploy
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile=/home/runner/.ssh/known_hosts_kos
+            -o ConnectTimeout=20
+            -o ServerAliveInterval=15
+        run: bash .github/scripts/subir.sh
+
+      - name: Borrar la llave del equipo de GitHub
+        if: always()
+        run: rm -f ~/.ssh/kos_deploy
