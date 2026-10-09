@@ -227,9 +227,11 @@ Tiene tres modos (`modo`), más `archivos` (separados por espacio) y `respaldo`:
      **Nunca** `config.js`, bases de datos, `node_modules` ni `pruebas/`.
   3. Revisa tamaños: `admin.html` entre 300 y 900 KB, `index.html` entre 20 y 200 KB, y
      que no sean el mismo archivo.
-  4. Compara cada archivo del servidor con todas las versiones de GitHub (también
-     aceptando saltos de línea de Windows). Si alguno no coincide, alguien lo cambió a
-     mano: **para** sin tocar nada, y hay que preguntarle a Alejandro.
+  4. Compara cada archivo del servidor con las versiones de GitHub (también aceptando
+     saltos de línea de Windows). **Para** sin tocar nada, y hay que preguntarle a
+     Alejandro, si alguno no coincide con ninguna versión (alguien lo cambió a mano) o
+     si es una versión que está en otra rama y no en `main` (subir lo de `main`
+     borraría ese cambio que ya está funcionando).
   5. Revisa que la agenda y el panel respondan ANTES de subir; si no, para.
   6. Respaldo: detiene pm2 unos segundos, copia `public/` y `src/` completos a
      `~/respaldos/AAAA-MM-DD_HHMMSS` (hora de Chile), vuelve a encender pm2 pase lo que

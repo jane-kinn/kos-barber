@@ -71,7 +71,8 @@ tamano_ok() {
     esac
 }
 
-# Busca el archivo del servidor entre todas las versiones guardadas en GitHub.
+# Busca el archivo del servidor entre las versiones guardadas en GitHub:
+# $3 = HEAD (solo la historia de esta rama) o --all (todas las ramas).
 # Los archivos de texto se comparan también sin los saltos de línea de Windows,
 # porque antes se subían desde el PC de Alejandro.
 version_en_git() {
@@ -81,15 +82,18 @@ version_en_git() {
         *.html|*.js|*.json|*.css|*.txt|*.md) hsin=$(tr -d '\r' < "$2" | git hash-object --stdin) ;;
         *) hsin="$h" ;;
     esac
-    for c in $(git log --all --format=%H -- "$1"); do
+    for c in $(git log "$3" --format=%H -- "$1"); do
         b=$(git rev-parse -q --verify "$c:$1" 2>/dev/null) || continue
         if [ "$b" = "$h" ] || [ "$b" = "$hsin" ]; then echo "$c"; return 0; fi
     done
     return 0
 }
 
-# Compara cada archivo del servidor con GitHub. Deja en DISTINTOS los que no
-# coinciden con ninguna versión (alguien los cambió a mano) o pesan raro.
+# Compara cada archivo del servidor con GitHub. Deja en DISTINTOS los que:
+#  - no coinciden con ninguna versión (alguien los cambió a mano),
+#  - coinciden con una versión que está en OTRA rama y no en esta (subir lo de
+#    esta rama borraría ese cambio que ya está funcionando), o
+#  - pesan raro.
 comparar_con_git() {
     DISTINTOS=""
     local f c
@@ -98,14 +102,19 @@ comparar_con_git() {
     for f in "${LISTA[@]}"; do
         if remoto "test -f 'kos-barber/$f'"; then
             bajar "kos-barber/$f" "$TMP/servidor"
-            c=$(version_en_git "$f" "$TMP/servidor")
+            c=$(version_en_git "$f" "$TMP/servidor" HEAD)
             if [ -n "$c" ]; then
                 info "- $f: igual a la versión ${c:0:7} ($(git log -1 --format=%s "$c" | cut -c1-70))"
                 if [ -f "$f" ] && [ "$(git hash-object "$f")" = "$(git rev-parse "$c:$f")" ]; then
                     info "  (ya es la misma versión que hay en esta rama)"
                 fi
             else
-                info "- $f: **DISTINTO a todas las versiones guardadas en GitHub**"
+                c=$(version_en_git "$f" "$TMP/servidor" --all)
+                if [ -n "$c" ]; then
+                    info "- $f: **es la versión ${c:0:7} ($(git log -1 --format=%s "$c" | cut -c1-70)), que está en otra rama ($(git branch -r --contains "$c" | head -1 | xargs)) y NO en esta. Subir lo de esta rama borraría ese cambio.**"
+                else
+                    info "- $f: **DISTINTO a todas las versiones guardadas en GitHub**"
+                fi
                 DISTINTOS="$DISTINTOS $f"
             fi
             if ! tamano_ok "$f" "$TMP/servidor"; then
@@ -305,7 +314,7 @@ subir)
     fi
     estado_general
     comparar_con_git
-    [ -z "$DISTINTOS" ] || parar "en el servidor hay archivos que no están en GitHub o pesan raro:$DISTINTOS. No se pisa nada sin preguntarle a Alejandro."
+    [ -z "$DISTINTOS" ] || parar "en el servidor hay archivos que no están en esta rama de GitHub o pesan raro:$DISTINTOS. No se pisa nada sin preguntarle a Alejandro."
     info ""
     info "### La página antes de subir"
     web_ok || parar "la página no responde bien desde GitHub ANTES de subir; así no se podría comprobar la subida. No se tocó nada."
