@@ -9,9 +9,9 @@
     "cors": "^2.8.5",
     "express": "^4.19.2",
     "resend": "^6.14.0",
-    "sqlite3": "^5.1.7"
+    "sqlite3": "^6.0.1"
   },
   "allowScripts": {
-    "sqlite3@5.1.7": true
+    "sqlite3@6.0.1": true
   }
 }

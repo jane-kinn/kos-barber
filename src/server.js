@@ -999,7 +999,10 @@ app.post('/api/logout', (req, res) => {
 const correoValido = (c) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(c || '').trim());
 
 app.put('/api/profile', (req, res) => {
-    const { username, password, image, display_name, email, phone } = req.body || {};
+    const { username, password, image, display_name, phone } = req.body || {};
+    // El correo se limpia antes de revisarlo: si viene pegado de WhatsApp trae
+    // caracteres invisibles que hacen que el correo nunca llegue.
+    const email = req.body && req.body.email !== undefined ? correoLimpio(req.body.email) : undefined;
     const yo = req.user;
 
     if (email !== undefined && String(email).trim() !== '' && !correoValido(email)) {
@@ -1015,7 +1018,7 @@ app.put('/api/profile', (req, res) => {
     if (image !== undefined && !yo.barber_id) { campos.push('image=?'); valores.push(image); }
     if (display_name !== undefined && !yo.barber_id) { campos.push('display_name=?'); valores.push(display_name); }
     // El admin y el superadmin guardan su contacto en su propia cuenta
-    if (email !== undefined && !yo.barber_id) { campos.push('email=?'); valores.push(String(email).trim()); }
+    if (email !== undefined && !yo.barber_id) { campos.push('email=?'); valores.push(email); }
     if (phone !== undefined && !yo.barber_id) { campos.push('phone=?'); valores.push(String(phone).trim()); }
 
     const terminar = () => {
@@ -1027,7 +1030,7 @@ app.put('/api/profile', (req, res) => {
             tareas.push(new Promise(r => db.run(`UPDATE barbers SET name=? WHERE id=?`, [display_name, yo.barber_id], () => r())));
         }
         if (email !== undefined && yo.barber_id) {
-            tareas.push(new Promise(r => db.run(`UPDATE barbers SET email=? WHERE id=?`, [String(email).trim(), yo.barber_id], () => r())));
+            tareas.push(new Promise(r => db.run(`UPDATE barbers SET email=? WHERE id=?`, [email, yo.barber_id], () => r())));
         }
         if (phone !== undefined && yo.barber_id) {
             tareas.push(new Promise(r => db.run(`UPDATE barbers SET phone=? WHERE id=?`, [String(phone).trim(), yo.barber_id], () => r())));
@@ -1312,7 +1315,7 @@ app.post('/api/barbers', soloAdmin, (req, res) => {
         if (arr.error) return res.status(400).json({ success: false, error: arr.error });
 
         db.run(`INSERT INTO barbers (name, specialty, schedule, contract_type, image, allowed_services, email, phone, arriendo_desde, arriendo_dia, arriendo_monto) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [name, specialty, schedule, contract_type, image, allowed_services, (email || '').trim(), (phone || '').trim(),
+            [name, specialty, schedule, contract_type, image, allowed_services, correoLimpio(email), (phone || '').trim(),
              desdeArr, arr.tocaDia ? arr.dia : null, arr.tocaMonto ? arr.monto : null], function (err) {
                 if (err) return fallo(res, err);
                 const barberId = this.lastID;
@@ -1352,7 +1355,7 @@ app.put('/api/barbers/:id', soloAdmin, (req, res) => {
             email=COALESCE(?, email), phone=COALESCE(?, phone), arriendo_desde=COALESCE(?, arriendo_desde)
             ${extra.length ? ', ' + extra.join(', ') : ''} WHERE id=?`,
         [name, specialty, schedule, contract_type, image, allowed_services,
-         email === undefined ? null : String(email).trim(), phone === undefined ? null : String(phone).trim(),
+         email === undefined ? null : correoLimpio(email), phone === undefined ? null : String(phone).trim(),
          desdeArr, ...vExtra, req.params.id], (err) => {
             if (err) return fallo(res, err);
             // Un usuario en blanco NO se guarda: antes esto dejaba al barbero sin
@@ -2489,9 +2492,14 @@ function enviarCorreosDeReserva(datos) {
             const nombreBarbero = barbero ? barbero.name : '';
 
             const enviar = (para, asunto, html) => {
+                // Resend no lanza el error cuando rechaza un correo: lo devuelve en
+                // la respuesta. Antes se anotaba "enviado" aunque no hubiera salido.
                 resend.emails.send({ from: CONFIG.CORREO_REMITENTE, to: para, subject: asunto, html })
-                    .then(() => console.log(`✉️  Correo enviado a ${para}`))
-                    .catch(e => console.error('Error enviando correo:', e && e.message));
+                    .then(r => {
+                        if (r && r.error) console.error(`⚠️  No se pudo enviar el correo a ${para}: ${r.error.message || r.error.name || JSON.stringify(r.error)}`);
+                        else console.log(`✉️  Correo enviado a ${para}`);
+                    })
+                    .catch(e => console.error(`⚠️  No se pudo enviar el correo a ${para}:`, e && e.message));
             };
 
             // Qué clase de aviso es:
