@@ -32,6 +32,7 @@ const PRUEBAS = [
     { nombre: 'dias',    puerto: 4074, que: 'Arriendo: día y monto propio por barbero' },
     { nombre: 'correos', puerto: 4075, que: 'Correos al agendar y al reagendar' },
     { nombre: 'extra',   puerto: 4076, que: 'Monto extra en la silla y comisión' },
+    { nombre: 'fidelizacion', puerto: 4077, que: 'Tarjeta de fidelización (prueba piloto)' },
 ];
 
 const esperar = (ms) => new Promise(r => setTimeout(r, ms));
@@ -56,6 +57,10 @@ function prepararCopia(puerto) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kos-prueba-'));
     fs.mkdirSync(path.join(dir, 'src'));
     fs.copyFileSync(path.join(RAIZ, 'src', 'server.js'), path.join(dir, 'src', 'server.js'));
+    // La tarjeta de fidelización vive en su propio archivo (si se borra, las pruebas siguen)
+    if (fs.existsSync(path.join(RAIZ, 'src', 'fidelizacion.js'))) {
+        fs.copyFileSync(path.join(RAIZ, 'src', 'fidelizacion.js'), path.join(dir, 'src', 'fidelizacion.js'));
+    }
     fs.cpSync(path.join(RAIZ, 'public'), path.join(dir, 'public'), { recursive: true });
 
     const base = require(path.join(RAIZ, 'src', 'config.example.js'));

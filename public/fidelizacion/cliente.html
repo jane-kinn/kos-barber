@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Tarjeta K-OS</title>
+    <link rel="manifest" href="__MANIFIESTO__">
+    <meta name="theme-color" content="#0b0b0d">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Tarjeta K-OS">
+    <link rel="icon" href="/assets/img/favicon.png">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <!--
+        Tarjeta de fidelización K-OS (prueba piloto). Página separada de la agenda:
+        todo lo que necesita está en este archivo y en src/fidelizacion.js.
+    -->
+    <style>
+        :root {
+            --fondo: #0b0b0d;
+            --panel: #151518;
+            --borde: #2a2a30;
+            --azul: #0031ff;
+            --azul-claro: #4d6bff;
+            --texto: #ffffff;
+            --suave: #9a9aa5;
+            --oro: #e8c46a;
+            --verde: #2ecc71;
+            --rojo: #e74c3c;
+        }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; padding: 0; }
+        body {
+            font-family: 'Poppins', -apple-system, sans-serif;
+            background: var(--fondo);
+            background-image: radial-gradient(circle at 85% -10%, rgba(0, 49, 255, 0.22), transparent 45%),
+                              radial-gradient(circle at -10% 110%, rgba(0, 49, 255, 0.10), transparent 40%);
+            background-attachment: fixed;
+            color: var(--texto);
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+        }
+        .contenedor {
+            max-width: 440px;
+            margin: 0 auto;
+            padding: calc(env(safe-area-inset-top) + 22px) 16px calc(env(safe-area-inset-bottom) + 34px);
+        }
+        .logo { display: block; width: 118px; margin: 4px auto 22px; }
+        h1 { font-size: 1.45em; font-weight: 700; margin: 0 0 6px; text-align: center; letter-spacing: -0.3px; }
+        .bajada { color: var(--suave); text-align: center; margin: 0 0 22px; font-size: 0.92em; line-height: 1.5; }
+        .oculto { display: none !important; }
+
+        /* ---------- Formulario ---------- */
+        .caja {
+            background: var(--panel);
+            border: 1px solid var(--borde);
+            border-radius: 18px;
+            padding: 20px 18px;
+            margin-bottom: 14px;
+        }
+        label.campo { display: block; font-size: 0.78em; color: var(--suave); margin: 14px 0 6px; font-weight: 500; }
+        label.campo:first-child { margin-top: 0; }
+        input[type=text], input[type=tel], input[type=email] {
+            width: 100%;
+            background: #0e0e11;
+            border: 1px solid var(--borde);
+            color: var(--texto);
+            border-radius: 12px;
+            padding: 14px;
+            font-size: 16px;            /* 16px evita que el iPhone haga zoom */
+            font-family: inherit;
+            outline: none;
+            transition: border-color .2s;
+        }
+        input:focus { border-color: var(--azul); }
+        .check {
+            display: flex; gap: 10px; align-items: flex-start;
+            margin-top: 16px; font-size: 0.82em; color: var(--suave); line-height: 1.45; cursor: pointer;
+        }
+        .check input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--azul); flex-shrink: 0; }
+        .boton {
+            display: flex; align-items: center; justify-content: center; gap: 8px;
+            width: 100%; border: none; border-radius: 14px; padding: 15px;
+            background: var(--azul); color: #fff; font-family: inherit; font-size: 1em; font-weight: 600;
+            cursor: pointer; margin-top: 18px; text-decoration: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .boton:disabled { opacity: .6; }
+        .boton.secundario { background: transparent; border: 1px solid var(--borde); color: var(--texto); }
+        .boton svg { width: 18px; height: 18px; }
+        .error { color: #ff8a80; font-size: 0.85em; margin-top: 12px; line-height: 1.45; }
+        .nota { color: #6f6f7a; font-size: 0.74em; text-align: center; line-height: 1.5; margin-top: 14px; }
+        .chip-ref {
+            display: inline-flex; align-items: center; gap: 6px;
+            background: rgba(0, 49, 255, 0.14); border: 1px solid rgba(77, 107, 255, 0.45);
+            color: #c9d3ff; border-radius: 99px; padding: 6px 12px; font-size: 0.78em; margin: 0 auto 16px;
+        }
+        .centro { text-align: center; }
+
+        /* ---------- La tarjeta ---------- */
+        .tarjeta {
+            position: relative;
+            border-radius: 22px;
+            padding: 20px 18px 18px;
+            background:
+                radial-gradient(circle at 100% 0%, rgba(77, 107, 255, 0.55), transparent 55%),
+                radial-gradient(circle at 0% 100%, rgba(0, 49, 255, 0.35), transparent 50%),
+                linear-gradient(150deg, #10162e 0%, #0b0d18 55%, #07070a 100%);
+            border: 1px solid rgba(120, 140, 255, 0.28);
+            box-shadow: 0 18px 50px rgba(0, 20, 120, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+            overflow: hidden;
+            margin-bottom: 14px;
+        }
+        .tarjeta::after {
+            content: ''; position: absolute; inset: 0; pointer-events: none;
+            background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.05) 50%, transparent 60%);
+        }
+        .t-cabeza { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+        .t-marca { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .t-marca img { width: 64px; height: auto; }
+        .t-marca small { display: block; color: #aab3d6; font-size: 0.72em; }
+        .t-contador {
+            border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 99px;
+            padding: 4px 11px; font-size: 0.8em; font-weight: 600; white-space: nowrap;
+        }
+        .t-programa { color: #c3cbea; font-size: 0.8em; margin: 16px 0 10px; }
+        .sellos { display: grid; grid-template-columns: repeat(5, 1fr); gap: 9px; }
+        .sello {
+            aspect-ratio: 1; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 0.85em; color: rgba(255, 255, 255, 0.45);
+            border: 1.5px dashed rgba(255, 255, 255, 0.25);
+        }
+        .sello svg { width: 46%; height: 46%; }
+        .sello.lleno {
+            border: none; color: #fff;
+            background: linear-gradient(145deg, #5b78ff, #0031ff);
+            box-shadow: 0 4px 14px rgba(0, 49, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+        }
+        .sello.premio { border: 1.5px solid var(--oro); color: var(--oro); }
+        .sello.premio.listo {
+            background: linear-gradient(145deg, #f6dc94, #c9a347); color: #1b1407; border: none;
+            box-shadow: 0 0 0 4px rgba(232, 196, 106, 0.18), 0 6px 18px rgba(232, 196, 106, 0.35);
+            animation: latido 1.8s ease-in-out infinite;
+        }
+        @keyframes latido { 50% { box-shadow: 0 0 0 8px rgba(232, 196, 106, 0.08), 0 6px 18px rgba(232, 196, 106, 0.35); } }
+        .t-pie { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 18px; gap: 10px; }
+        .t-nombre { font-size: 1.15em; font-weight: 700; line-height: 1.2; }
+        .t-desde { color: #aab3d6; font-size: 0.72em; margin-top: 3px; }
+        .t-codigo { text-align: right; }
+        .t-codigo small { display: block; color: #aab3d6; font-size: 0.66em; letter-spacing: 1px; text-transform: uppercase; }
+        .t-codigo strong { font-size: 1em; letter-spacing: 1.5px; }
+
+        .estado {
+            border-radius: 16px; padding: 16px; margin-bottom: 14px;
+            background: var(--panel); border: 1px solid var(--borde);
+            display: flex; gap: 13px; align-items: flex-start;
+        }
+        .estado.premio { border-color: rgba(232, 196, 106, 0.55); background: linear-gradient(135deg, rgba(232, 196, 106, 0.13), var(--panel) 70%); }
+        .estado .ico {
+            width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(0, 49, 255, 0.16); color: var(--azul-claro);
+        }
+        .estado.premio .ico { background: rgba(232, 196, 106, 0.18); color: var(--oro); }
+        .estado .ico svg { width: 20px; height: 20px; }
+        .estado strong { display: block; font-size: 0.98em; margin-bottom: 3px; }
+        .estado span { color: var(--suave); font-size: 0.84em; line-height: 1.5; }
+
+        .seccion-titulo { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 0.98em; margin-bottom: 6px; }
+        .seccion-titulo svg { width: 18px; height: 18px; color: var(--azul-claro); }
+        .texto-suave { color: var(--suave); font-size: 0.85em; line-height: 1.55; margin: 0; }
+        .codigo-grande {
+            margin-top: 14px; display: flex; align-items: center; justify-content: space-between;
+            background: #0e0e11; border: 1px dashed #3a3a44; border-radius: 12px; padding: 12px 14px;
+        }
+        .codigo-grande strong { font-size: 1.15em; letter-spacing: 2px; }
+        .codigo-grande small { color: var(--suave); font-size: 0.75em; }
+        .pasos { margin: 12px 0 0; padding: 0; list-style: none; counter-reset: paso; }
+        .pasos li { position: relative; padding-left: 34px; margin-bottom: 11px; color: var(--suave); font-size: 0.86em; line-height: 1.5; counter-increment: paso; }
+        .pasos li::before {
+            content: counter(paso); position: absolute; left: 0; top: 0;
+            width: 22px; height: 22px; border-radius: 50%; background: rgba(0, 49, 255, 0.18);
+            color: var(--azul-claro); font-size: 0.78em; font-weight: 700; display: flex; align-items: center; justify-content: center;
+        }
+        .pasos svg { width: 15px; height: 15px; vertical-align: -3px; color: var(--azul-claro); }
+        .interruptor { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .interruptor input { width: 46px; height: 26px; appearance: none; -webkit-appearance: none; background: #33333b; border-radius: 99px; position: relative; cursor: pointer; transition: .2s; flex-shrink: 0; }
+        .interruptor input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: .2s; }
+        .interruptor input:checked { background: var(--azul); }
+        .interruptor input:checked::after { left: 23px; }
+        .aviso-flotante {
+            position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 22px); transform: translateX(-50%);
+            background: #1f1f26; border: 1px solid var(--borde); color: #fff; padding: 11px 18px; border-radius: 12px;
+            font-size: 0.85em; z-index: 50; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); max-width: calc(100% - 32px); text-align: center;
+        }
+        .enlaces-pie { display: flex; justify-content: center; gap: 18px; margin-top: 18px; }
+        .enlaces-pie a, .enlaces-pie button { color: #6f6f7a; font-size: 0.78em; text-decoration: none; background: none; border: none; font-family: inherit; cursor: pointer; padding: 4px; }
+        .cargando { text-align: center; color: var(--suave); padding: 80px 0; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+    <div class="contenedor">
+        <img src="/assets/img/logo.png" alt="K-OS Barber Studio" class="logo">
+
+        <div id="vista-cargando" class="cargando">Cargando tu tarjeta...</div>
+
+        <!-- ================= INSCRIPCIÓN ================= -->
+        <div id="vista-inscripcion" class="oculto">
+            <h1>Tu tarjeta K-OS</h1>
+            <p class="bajada" id="ins-programa">Junta sellos con cada corte y gana beneficios.</p>
+            <div class="centro"><span id="ins-ref" class="chip-ref oculto"></span></div>
+
+            <div id="ins-cerrada" class="caja oculto">
+                <p class="texto-suave centro">Las inscripciones están cerradas por ahora. Pregunta en el local.</p>
+            </div>
+
+            <form id="form-inscripcion" class="caja" novalidate>
+                <label class="campo" for="ins-nombre">Tu nombre</label>
+                <input type="text" id="ins-nombre" autocomplete="name" placeholder="Ej: Carlos Muñoz" maxlength="60">
+
+                <label class="campo" for="ins-telefono">Tu celular</label>
+                <input type="tel" id="ins-telefono" autocomplete="tel" inputmode="tel" placeholder="9 1234 5678" maxlength="20">
+
+                <label class="campo" for="ins-correo">Tu correo (opcional)</label>
+                <input type="email" id="ins-correo" autocomplete="email" inputmode="email" placeholder="Para enviarte tu tarjeta"
+                       autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="120">
+
+                <label class="check" for="ins-avisos">
+                    <input type="checkbox" id="ins-avisos">
+                    <span>Quiero recibir por correo avisos de mis sellos y beneficios. Puedo apagarlos cuando quiera.</span>
+                </label>
+
+                <div id="ins-error" class="error oculto"></div>
+                <button type="submit" class="boton" id="ins-boton">Crear mi tarjeta</button>
+                <p class="nota">Usamos tu celular para reconocer tus cortes en el local y sumarte los sellos solos.
+                    No lo compartimos con nadie.</p>
+            </form>
+        </div>
+
+        <!-- ================= TARJETA ================= -->
+        <div id="vista-tarjeta" class="oculto">
+            <div class="tarjeta">
+                <div class="t-cabeza">
+                    <div class="t-marca">
+                        <img src="/assets/img/logo.png" alt="K-OS">
+                        <div><small>Tarjeta de sellos</small></div>
+                    </div>
+                    <div class="t-contador" id="t-contador">0 / 5</div>
+                </div>
+                <div class="t-programa" id="t-programa"></div>
+                <div class="sellos" id="t-sellos"></div>
+                <div class="t-pie">
+                    <div>
+                        <div class="t-nombre" id="t-nombre"></div>
+                        <div class="t-desde" id="t-desde"></div>
+                    </div>
+                    <div class="t-codigo"><small>Código</small><strong id="t-codigo"></strong></div>
+                </div>
+            </div>
+
+            <div class="estado" id="t-estado"></div>
+
+            <div class="caja">
+                <div class="seccion-titulo">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+                    Invita y gana
+                </div>
+                <p class="texto-suave">Invita a un amigo que nunca haya venido a <span style="white-space:nowrap">K-OS</span>. Cuando haga su primer corte, tú ganas un sello.</p>
+                <div class="codigo-grande">
+                    <div><small>Tu código</small><br><strong id="t-codigo-ref"></strong></div>
+                    <small id="t-referidos"></small>
+                </div>
+                <button type="button" class="boton" id="t-compartir">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                    Compartir mi invitación
+                </button>
+            </div>
+
+            <div class="caja" id="t-instalar">
+                <div class="seccion-titulo">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                    Tenla siempre a mano
+                </div>
+                <p class="texto-suave">Guárdala en la pantalla de inicio de tu celular: se abre como una app.</p>
+                <ol class="pasos" id="pasos-iphone">
+                    <li>Abre esta página en <strong>Safari</strong>.</li>
+                    <li>Toca el botón Compartir
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                        abajo en la pantalla.</li>
+                    <li>Elige <strong>"Agregar a inicio"</strong>.</li>
+                </ol>
+                <ol class="pasos oculto" id="pasos-android">
+                    <li>Toca el menú <strong>de los tres puntos</strong> arriba a la derecha.</li>
+                    <li>Elige <strong>"Agregar a la pantalla principal"</strong> o "Instalar app".</li>
+                </ol>
+                <button type="button" class="boton secundario oculto" id="t-instalar-boton">Instalar en este celular</button>
+            </div>
+
+            <div class="caja oculto" id="t-avisos">
+                <div class="interruptor">
+                    <div>
+                        <div class="seccion-titulo" style="margin-bottom:2px;">Avisos por correo</div>
+                        <p class="texto-suave" id="t-avisos-texto"></p>
+                    </div>
+                    <input type="checkbox" id="t-avisos-check" aria-label="Recibir avisos por correo">
+                </div>
+            </div>
+
+            <a class="boton secundario" href="/agenda">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                Reservar mi próxima hora
+            </a>
+            <div class="enlaces-pie"><button type="button" id="t-otra">¿No eres tú? Usar otra tarjeta</button></div>
+        </div>
+
+        <div id="vista-error" class="caja oculto">
+            <p class="texto-suave centro" id="error-texto"></p>
+            <a class="boton" href="/pruebapiloto">Crear mi tarjeta</a>
+        </div>
+    </div>
+
+    <script>
+        const CLAVE = 'kos_tarjeta_token';
+        const ICONO_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+        const ICONO_PREMIO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+        const ICONO_TIJERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>';
+        const ICONO_REGALO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>';
+        const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+        const $ = (id) => document.getElementById(id);
+        const escaparHTML = (t) => String(t === null || t === undefined ? '' : t)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const guardar = (v) => { try { v ? localStorage.setItem(CLAVE, v) : localStorage.removeItem(CLAVE); } catch (e) { } };
+        const leer = () => { try { return localStorage.getItem(CLAVE); } catch (e) { return null; } };
+        const mostrar = (id) => ['vista-cargando', 'vista-inscripcion', 'vista-tarjeta', 'vista-error']
+            .forEach(v => $(v).classList.toggle('oculto', v !== id));
+        const avisar = (texto) => {
+            const d = document.createElement('div');
+            d.className = 'aviso-flotante'; d.textContent = texto;
+            document.body.appendChild(d);
+            setTimeout(() => d.remove(), 3200);
+        };
+        const esIphone = /iphone|ipad|ipod/i.test(navigator.userAgent);
+        const instalada = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+        const params = new URLSearchParams(location.search);
+        const tokenRuta = (location.pathname.match(/\/pruebapiloto\/t\/([A-Za-z0-9_-]{20,64})/) || [])[1];
+
+        function fechaBonita(iso) {
+            if (!iso) return '';
+            const [a, m] = iso.split('-');
+            return `${MESES[Number(m) - 1]} ${a}`;
+        }
+        function haceDias(iso) {
+            if (!iso) return '';
+            const dias = Math.round((Date.now() - new Date(iso + 'T12:00:00').getTime()) / 86400000);
+            if (dias <= 0) return 'hoy';
+            if (dias === 1) return 'ayer';
+            return `hace ${dias} días`;
+        }
+
+        // ---------------- Inscripción ----------------
+        async function abrirInscripcion() {
+            mostrar('vista-inscripcion');
+            const ref = (params.get('ref') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+            if (ref) {
+                $('ins-ref').textContent = `Te invitó un amigo · código ${ref}`;
+                $('ins-ref').classList.remove('oculto');
+            }
+            try {
+                const r = await fetch('/api/public/fidelizacion/programa').then(x => x.json());
+                if (r && r.success) {
+                    $('ins-programa').textContent = r.programa + '. Cada corte suma un sello solo.';
+                    if (!r.activo) {
+                        $('form-inscripcion').classList.add('oculto');
+                        $('ins-cerrada').classList.remove('oculto');
+                    }
+                }
+            } catch (e) { }
+        }
+
+        $('ins-correo').addEventListener('input', () => {
+            if (!$('ins-correo').value.trim()) $('ins-avisos').checked = false;
+        });
+
+        $('form-inscripcion').addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            const error = $('ins-error');
+            error.classList.add('oculto');
+            const datos = {
+                nombre: $('ins-nombre').value.trim(),
+                telefono: $('ins-telefono').value.trim(),
+                correo: $('ins-correo').value.trim(),
+                acepta_avisos: $('ins-avisos').checked,
+                ref: params.get('ref') || ''
+            };
+            if (datos.nombre.length < 2) { error.textContent = 'Escribe tu nombre.'; error.classList.remove('oculto'); return; }
+            if (datos.telefono.replace(/\D/g, '').length < 8) { error.textContent = 'Escribe tu celular.'; error.classList.remove('oculto'); return; }
+            if (datos.acepta_avisos && !datos.correo) { error.textContent = 'Para recibir avisos, escribe tu correo.'; error.classList.remove('oculto'); return; }
+
+            const boton = $('ins-boton');
+            boton.disabled = true; boton.textContent = 'Creando tu tarjeta...';
+            try {
+                const res = await fetch('/api/public/fidelizacion/inscribir', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos)
+                });
+                const r = await res.json().catch(() => ({}));
+                if (r.success && r.token) {
+                    guardar(r.token);
+                    location.replace('/pruebapiloto/t/' + r.token);
+                    return;
+                }
+                error.textContent = r.error || 'No se pudo crear la tarjeta. Inténtalo de nuevo.';
+                error.classList.remove('oculto');
+            } catch (e) {
+                error.textContent = 'Sin conexión. Revisa tu internet e inténtalo de nuevo.';
+                error.classList.remove('oculto');
+            }
+            boton.disabled = false; boton.textContent = 'Crear mi tarjeta';
+        });
+
+        // ---------------- Tarjeta ----------------
+        let tarjeta = null;
+
+        function pintarTarjeta(t) {
+            tarjeta = t;
+            const total = t.meta + 1;
+            $('t-contador').textContent = t.disponibles > 0 ? 'Completa' : `${t.sellos} / ${t.meta}`;
+            $('t-programa').textContent = t.programa;
+            $('t-nombre').textContent = t.nombre;
+            $('t-desde').textContent = 'Miembro desde ' + fechaBonita(t.miembro_desde);
+            $('t-codigo').textContent = t.codigo;
+            $('t-codigo-ref').textContent = t.codigo;
+
+            const llenos = t.disponibles > 0 ? t.meta : t.sellos;
+            let html = '';
+            for (let i = 1; i <= t.meta; i++) {
+                html += i <= llenos ? `<div class="sello lleno">${ICONO_CHECK}</div>` : `<div class="sello">${i}</div>`;
+            }
+            html += `<div class="sello premio ${t.disponibles > 0 ? 'listo' : ''}" title="Corte ${total}">${ICONO_PREMIO}</div>`;
+            $('t-sellos').innerHTML = html;
+            // Con 5 sellos + el premio son 6 círculos: se acomodan en filas parejas
+            $('t-sellos').style.gridTemplateColumns = `repeat(${total <= 6 ? total : Math.ceil(total / 2)}, 1fr)`;
+
+            const estado = $('t-estado');
+            if (t.disponibles > 0) {
+                estado.className = 'estado premio';
+                estado.innerHTML = `<div class="ico">${ICONO_REGALO}</div><div><strong>Tu próximo corte va ${escaparHTML(t.beneficio)}</strong>
+                    <span>Muéstrale esta pantalla a tu barbero cuando vengas.${t.disponibles > 1 ? ` Tienes ${t.disponibles} beneficios.` : ''}</span></div>`;
+            } else {
+                estado.className = 'estado';
+                const ultima = t.ultima_visita ? `Tu último corte fue ${haceDias(t.ultima_visita)}.` : 'Tu primer sello llega con tu próximo corte.';
+                estado.innerHTML = `<div class="ico">${ICONO_TIJERA}</div><div><strong>Te ${t.faltan === 1 ? 'falta 1 corte' : `faltan ${t.faltan} cortes`}</strong>
+                    <span>Para tu corte ${total}º ${escaparHTML(t.beneficio)}. ${ultima}</span></div>`;
+            }
+
+            const r = t.referidos || { invitados: 0, efectivos: 0 };
+            $('t-referidos').textContent = r.invitados
+                ? `${r.invitados} invitado${r.invitados === 1 ? '' : 's'} · ${r.efectivos} sello${r.efectivos === 1 ? '' : 's'} ganado${r.efectivos === 1 ? '' : 's'}`
+                : 'Aún sin invitados';
+
+            if (t.tiene_correo) {
+                $('t-avisos').classList.remove('oculto');
+                $('t-avisos-check').checked = !!t.acepta_avisos;
+                $('t-avisos-texto').textContent = `A ${t.correo}: cuando te falte poco y cuando tengas tu beneficio.`;
+            }
+            if (instalada) $('t-instalar').classList.add('oculto');
+            else if (!esIphone) { $('pasos-iphone').classList.add('oculto'); $('pasos-android').classList.remove('oculto'); }
+            mostrar('vista-tarjeta');
+        }
+
+        async function cargarTarjeta(token) {
+            try {
+                const res = await fetch('/api/public/fidelizacion/tarjeta/' + encodeURIComponent(token));
+                const r = await res.json().catch(() => ({}));
+                if (r.success) { guardar(token); pintarTarjeta(r.tarjeta); return true; }
+                if (res.status === 404) {
+                    if (leer() === token) guardar(null);
+                    $('error-texto').textContent = 'No encontramos esta tarjeta. Puede que se haya borrado.';
+                    mostrar('vista-error');
+                    return false;
+                }
+                throw new Error(r.error || 'error');
+            } catch (e) {
+                if (!tarjeta) { $('error-texto').textContent = 'No pudimos cargar tu tarjeta. Revisa tu conexión y vuelve a abrirla.'; mostrar('vista-error'); }
+                return false;
+            }
+        }
+
+        $('t-avisos-check').addEventListener('change', async (ev) => {
+            const acepta = ev.target.checked;
+            const r = await fetch(`/api/public/fidelizacion/tarjeta/${encodeURIComponent(tokenRuta)}/avisos`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acepta })
+            }).then(x => x.json()).catch(() => ({}));
+            if (r.success) avisar(acepta ? 'Avisos activados' : 'Avisos desactivados');
+            else { ev.target.checked = !acepta; avisar('No se pudo guardar. Inténtalo de nuevo.'); }
+        });
+
+        $('t-compartir').addEventListener('click', async () => {
+            if (!tarjeta) return;
+            const enlace = `${location.origin}/pruebapiloto?ref=${encodeURIComponent(tarjeta.codigo)}`;
+            const texto = `Te invito a ${tarjeta.local}. Saca tu tarjeta de sellos con mi código ${tarjeta.codigo}: ${enlace}`;
+            if (navigator.share) {
+                try { await navigator.share({ title: 'Tarjeta K-OS', text: texto }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+            }
+            location.href = 'https://wa.me/?text=' + encodeURIComponent(texto);
+        });
+
+        let promptInstalar = null;
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault(); promptInstalar = e;
+            $('t-instalar-boton').classList.remove('oculto');
+        });
+        $('t-instalar-boton').addEventListener('click', async () => {
+            if (!promptInstalar) return;
+            promptInstalar.prompt();
+            await promptInstalar.userChoice.catch(() => null);
+            promptInstalar = null;
+            $('t-instalar-boton').classList.add('oculto');
+        });
+
+        $('t-otra').addEventListener('click', () => {
+            if (!confirm('¿Usar otra tarjeta en este celular? Esta seguirá existiendo; solo se deja de mostrar aquí.')) return;
+            guardar(null);
+            location.href = '/pruebapiloto';
+        });
+
+        // ---------------- Inicio ----------------
+        (async function () {
+            if (tokenRuta) {
+                const ok = await cargarTarjeta(tokenRuta);
+                if (ok && params.get('avisos') === 'no') {
+                    await fetch(`/api/public/fidelizacion/tarjeta/${encodeURIComponent(tokenRuta)}/avisos`, {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acepta: false })
+                    }).catch(() => null);
+                    $('t-avisos-check').checked = false;
+                    avisar('Listo: ya no te enviaremos avisos por correo.');
+                    history.replaceState(null, '', location.pathname);
+                }
+                // Al volver a la app se actualizan los sellos
+                document.addEventListener('visibilitychange', () => { if (!document.hidden) cargarTarjeta(tokenRuta); });
+                return;
+            }
+            const guardado = leer();
+            if (guardado && !params.get('ref')) { location.replace('/pruebapiloto/t/' + guardado); return; }
+            abrirInscripcion();
+        })();
+    </script>
+</body>
+</html>

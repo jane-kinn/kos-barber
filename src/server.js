@@ -2791,6 +2791,10 @@ app.get('/api/public/membership', (req, res) => {
     res.json({ activo: !(membresiaCache && membresiaCache.blocked) });
 });
 
+// Prueba piloto de la tarjeta de fidelización (kosbarberstudio.cl/pruebapiloto). Todo está en
+// src/fidelizacion.js, con su propia base: si ese archivo no está, la agenda funciona igual.
+try { require('./fidelizacion')({ app, db, CONFIG, SQL_MONTO, telefonoChile, nombrePropio, correoLimpio, fechaLocal, plantillaCorreo, filaCorreo, escaparHtmlCorreo, resend, CORREOS_ACTIVOS, CARPETA_PUBLICA }); } catch (e) { console.error('⚠️  Tarjeta de fidelización desactivada:', e.message); }
+
 // =====================================================================
 //  RED DE SEGURIDAD
 //  Si algo falla de forma inesperada, el servidor avisa pero NO se apaga.

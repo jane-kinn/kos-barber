@@ -55,7 +55,7 @@ validar_lista() {
         case "$f" in
             *..*|*config.js|*.sqlite*|*.db|node_modules/*|pruebas/*) parar "archivo no permitido: $f" ;;
         esac
-        [[ "$f" =~ ^(public/[A-Za-z0-9._/-]+|src/server\.js|src/revisar-[a-z-]+\.js)$ ]] \
+        [[ "$f" =~ ^(public/[A-Za-z0-9._/-]+|src/server\.js|src/fidelizacion\.js|src/revisar-[a-z-]+\.js)$ ]] \
             || parar "archivo no permitido: $f"
     done
 }
@@ -246,6 +246,13 @@ comprobar() {
     pm2_ok || bien=1
     web_ok || bien=1
     if [ "${1:-}" = "con_identico" ]; then
+        # Si se subió la tarjeta de fidelización, su página también tiene que responder
+        if [[ " ${LISTA[*]} " == *" src/fidelizacion.js "* ]]; then
+            local c
+            c=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 25 "$URL_PUBLICA/pruebapiloto" || echo 000)
+            info "- $URL_PUBLICA/pruebapiloto responde $c"
+            [ "$c" = 200 ] || bien=1
+        fi
         for f in "${LISTA[@]}"; do
             if identico_en_servidor "$f" "$f"; then info "- $f en el servidor es idéntico al de GitHub"
             else info "- $f en el servidor NO es idéntico al de GitHub"; bien=1; fi

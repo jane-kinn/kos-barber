@@ -60,6 +60,10 @@ public/sw.js, manifest.json, icono-*.png   App instalable (PWA) para los barbero
 public/assets/img/      Logos
 pruebas/                Pruebas automáticas contra el servidor real (ver "Pruebas")
 start.js                Arranca src/server.js
+
+src/fidelizacion.js     Tarjeta de fidelización (prueba piloto). Ver su sección más abajo.
+src/fidelizacion.sqlite Su propia base. NO está en GitHub. Vive solo en el servidor.
+public/fidelizacion/    Sus páginas: cliente.html, panel.html y qrcode.js
 ```
 
 **Cuidado:** `admin.html` e `index.html` son archivos completamente distintos. Ya pasó
@@ -150,6 +154,50 @@ el archivo quedó con caracteres invisibles y el servidor no arrancó.
 
 ---
 
+## Tarjeta de fidelización (prueba piloto, octubre 2026)
+
+Tarjeta de sellos para los clientes, inspirada en XB Wallet pero gratis (sin Apple ni
+Google Wallet: es una página que el cliente guarda en la pantalla de inicio).
+
+- `kosbarberstudio.cl/pruebapiloto`: inscripción y tarjeta del cliente
+  (`/pruebapiloto/t/<token>` es el enlace personal de cada uno).
+- `kosbarberstudio.cl/pruebapiloto/panel`: barberos y administración, con la misma
+  sesión del panel. Pestañas: Clientes, Beneficios entregados, Resumen y Ajustes.
+
+**Separada de la agenda a propósito**, para poder borrarla limpio si no se sigue:
+- Todo está en `src/fidelizacion.js`, `public/fidelizacion/` y su propia base
+  `src/fidelizacion.sqlite`. De la base de la agenda **solo lee** clientes y citas;
+  nunca escribe ahí.
+- La conecta una sola línea (con `try/catch`) al final de `server.js`. Si se borra
+  `fidelizacion.js`, la agenda sigue funcionando y esa línea solo anota un aviso.
+- Para quitarla: borrar esa línea de `server.js`, `src/fidelizacion.js`,
+  `public/fidelizacion/` y `src/fidelizacion.sqlite`, y sacar la prueba
+  `fidelizacion` de `pruebas/correr.js`.
+- No toques `admin.html` ni `index.html` por la tarjeta sin que Alejandro lo pida.
+
+**Reglas acordadas con Alejandro (no cambiarlas sin preguntarle; varias son plata):**
+- 5 cortes y el 6º con beneficio. El beneficio (gratis o % de descuento) y la cantidad
+  de cortes se cambian desde Ajustes; el cliente aún está decidiendo cuál usar.
+- Los sellos se cuentan solos, nunca se guardan: una cita **atendida** con al menos un
+  servicio del listado = 1 sello, desde el día de la inscripción, máximo 1 por día. Los
+  montos extra no cuentan. El cliente se reconoce por su teléfono (últimos 8 dígitos).
+- La cita donde se usa el beneficio **no suma sello**, y el beneficio no se puede usar
+  en el corte que completa la tarjeta (es para el siguiente).
+- **El beneficio lo paga el barbero** que atiende la cita. La caja de la agenda NO se
+  modifica: "Beneficios entregados" muestra cuánto suma cada barbero en el mes, y eso
+  se le descuenta a mano.
+- Un barbero solo aplica el beneficio en sus propias citas de hoy; el admin, en las de
+  los últimos 7 días, y es el único que puede deshacerlo, borrar tarjetas y cambiar Ajustes.
+- Referidos: gana **un sello el que invitó**, cuando su amigo es cliente nuevo (sin
+  cortes atendidos antes de inscribirse) y hace su primer corte. El amigo no gana nada extra.
+- Un teléfono = una tarjeta. Si alguien escribe un teléfono que ya tiene tarjeta, no se
+  le muestra: se le reenvía al correo de ese cliente.
+- Recordatorios por correo (Resend): parten **apagados**, se encienden en Ajustes, y
+  solo van a quien marcó la casilla de avisos. Una vez al día desde las 11:00, uno por
+  cliente, nunca el mismo dos veces, y cada correo trae para darse de baja.
+
+---
+
 ## Configuración
 
 `src/config.js` no está en GitHub porque tiene las claves reales (Resend, contraseña
@@ -175,8 +223,8 @@ Panel en http://localhost:3000/administracion. Si `sqlite3` no se instala, prueb
 ## Pruebas
 
 ```
-node pruebas/correr.js            todas (unos 150 controles, ~1 minuto)
-node pruebas/correr.js correos    solo una: pruebas, horas, nuevas, cuenta, dias, correos, extra
+node pruebas/correr.js            todas (unos 240 controles, ~1 minuto)
+node pruebas/correr.js correos    solo una: pruebas, horas, nuevas, cuenta, dias, correos, extra, fidelizacion
 ```
 
 Cada prueba levanta el `server.js` real en una carpeta temporal con una base nueva y
@@ -223,7 +271,8 @@ Tiene tres modos (`modo`), más `archivos` (separados por espacio) y `respaldo`:
   Úsalo antes de pedir autorización, para saber qué hay en el servidor.
 - **`subir`**: solo desde la rama `main`. Hace, en orden y sin saltarse nada:
   1. Corre todas las pruebas automáticas. Si una falla, no sigue.
-  2. Revisa la lista: solo acepta `public/...`, `src/server.js` y `src/revisar-*.js`.
+  2. Revisa la lista: solo acepta `public/...`, `src/server.js`, `src/fidelizacion.js` y
+     `src/revisar-*.js`.
      **Nunca** `config.js`, bases de datos, `node_modules` ni `pruebas/`.
   3. Revisa tamaños: `admin.html` entre 300 y 900 KB, `index.html` entre 20 y 200 KB, y
      que no sean el mismo archivo.
@@ -241,7 +290,8 @@ Tiene tres modos (`modo`), más `archivos` (separados por espacio) y `respaldo`:
      recién ahí los reemplaza todos.
   8. Si cambió `src/server.js`, reinicia pm2 y muestra los últimos registros.
   9. Comprueba: pm2 `online`, https://kosbarberstudio.cl/agenda y `/administracion`
-     responden, y lo del servidor es idéntico a GitHub.
+     responden (y `/pruebapiloto` si se subió `src/fidelizacion.js`), y lo del servidor
+     es idéntico a GitHub.
   10. Si la comprobación falla, **vuelve atrás sola**: devuelve solo los archivos subidos
       desde el respaldo recién hecho (nunca la base de datos), reinicia si hace falta y
       vuelve a comprobar.
