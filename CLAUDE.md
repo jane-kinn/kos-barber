@@ -179,27 +179,44 @@ Google Wallet: es una página que el cliente guarda en la pantalla de inicio).
 - 5 cortes y el 6º con premio (la cantidad se cambia en Ajustes).
 - **Cada barbero elige y cambia su propio premio** (pestaña Premios): corte gratis, % de
   descuento o un producto con su valor. El admin puede cambiar el de cualquiera. Si un
-  barbero no eligió, se usa el "premio del local" de Ajustes.
-- **Dos tipos de tarjeta** (Ajustes; aún no deciden cuál): "de toda la barbería" (los
-  sellos se juntan con cualquier barbero y el premio es el del barbero que atiende el
-  corte del premio) o "una por barbero" (cada barbero lleva su propia cuenta con el
-  cliente; el premio solo se usa con ese barbero). Cambiar el modo recalcula todo al
-  instante, porque los sellos nunca se guardan.
+  barbero no eligió, da el "premio del local" de Ajustes (y lo paga él igual).
+- **Dos tipos de tarjeta, según el QR con que se inscribe el cliente** (el cliente no elige;
+  acordado el 11 de octubre de 2026, reemplazó al selector global de "modo"):
+  - **De la barbería** (QR general `/pruebapiloto`, y SIEMPRE la de un invitado con código,
+    aunque venga con el QR de un barbero, para no amarrarlo a uno que quizás no le
+    acomode): los sellos se juntan con cualquier barbero; el premio es el del local
+    (Ajustes: gratis, % o producto con valor) y **lo paga el local**.
+  - **Pasa sola a un barbero**: cuando el cliente cumple 3 cortes (días distintos, se
+    cambia en Ajustes) con un mismo barbero, la tarjeta pasa a ser de ese barbero
+    **con los sellos que ya tenía**. Desde el día siguiente solo suman los cortes con él.
+  - **De un barbero** (su QR personal `/pruebapiloto?barbero=ID`, en la pestaña Premios):
+    solo suman los cortes con él, el premio es el suyo, **lo paga él** y solo se usa en
+    un corte con él. La tarjeta muestra "Tarjeta con Kevin".
+  - **Solo el admin cambia el tipo** de una tarjeta (ficha del cliente): automática, de la
+    barbería fija (nunca pasa a un barbero) o con un barbero. Vale desde ese día: cada
+    corte se cuenta con la regla que tenía la tarjeta ese día, así no se pierden sellos.
+    Se guarda en `fid_tarjetas.periodos` (JSON con cada tipo y desde cuándo).
+  - Las tarjetas que existían antes de este cambio quedaron con todo lo anterior contado
+    como "de la barbería", y la regla de pasar a un barbero corre desde el día en que se
+    subió el cambio.
 - Los sellos se cuentan solos, nunca se guardan: una cita **atendida** con al menos un
   servicio del listado = 1 sello, desde el día de la inscripción, máximo 1 por día. Los
   montos extra no cuentan. El cliente se reconoce por su teléfono (últimos 8 dígitos).
 - La cita donde se usa el beneficio **no suma sello**, y el beneficio no se puede usar
   en el corte que completa la tarjeta (es para el siguiente).
-- **El premio lo paga el barbero** que atiende la cita. Gratis: paga el corte; descuento:
-  paga la diferencia; producto: paga el valor que él mismo declaró (el cliente paga su
-  corte normal). La caja de la agenda NO se modifica: "Premios entregados" muestra
-  cuánto suma cada barbero en el mes, y eso se le descuenta a mano.
+- **Quién paga el premio** queda anotado en cada canje (`fid_canjes.paga`): el barbero de la
+  tarjeta, o el local en las tarjetas de la barbería (los canjes antiguos, sin ese dato,
+  los pagó el barbero). Gratis: se paga el corte; descuento: la diferencia; producto: su
+  valor declarado (el cliente paga su corte normal). La caja de la agenda NO se modifica:
+  "Premios entregados" muestra cuánto paga cada barbero y cuánto el local en el mes, y lo
+  del barbero se le descuenta a mano.
 - Un barbero solo aplica el beneficio en sus propias citas de hoy; el admin, en las de
   los últimos 7 días, y es el único que puede deshacerlo, borrar tarjetas y cambiar Ajustes.
 - Referidos: gana **un sello el que invitó**, cuando su amigo es cliente nuevo (sin
   cortes atendidos antes de inscribirse) y hace su primer corte. El amigo no gana nada
-  extra. En el modo "por barbero", ese sello va a la cuenta del barbero que le hizo el
-  primer corte al amigo (es el barbero que ganó el cliente nuevo).
+  extra. Si la tarjeta del que invitó es de un barbero, el sello solo cuenta cuando el
+  primer corte del amigo es con ese barbero (si no, lo pagaría un barbero que no ganó al
+  cliente).
 - Un teléfono = una tarjeta. Si alguien escribe un teléfono que ya tiene tarjeta, no se
   le muestra: se le reenvía al correo de ese cliente.
 - Recordatorios por correo (Resend): parten **apagados**, se encienden en Ajustes, y

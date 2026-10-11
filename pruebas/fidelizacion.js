@@ -1,7 +1,9 @@
 // Tarjeta de fidelización (prueba piloto), contra el servidor DE VERDAD.
 // Reglas acordadas: 5 cortes y el 6º con beneficio; el sello se suma solo cuando la
-// cita queda "atendida"; el beneficio lo paga el barbero; el que invita gana un sello
-// cuando su amigo nuevo hace su primer corte.
+// cita queda "atendida"; el que invita gana un sello cuando su amigo nuevo hace su
+// primer corte. Tarjeta de la barbería (QR general): premio del local, lo paga el local,
+// y pasa sola a un barbero al cumplir 3 cortes con él. Tarjeta de un barbero (su QR):
+// solo cuentan sus cortes, su premio, lo paga él.
 const path = require('path');
 const sqlite3 = require('sqlite3');
 const BASE = 'http://127.0.0.1:4077';
@@ -116,6 +118,7 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     await cita(cliCarlos.id, dia(-15), 'atendida');
     tc = await tarjetaDe(tokCarlos);
     ver('un corte atendido suma 1 sello', tc.tarjeta.sellos === 1, tc.tarjeta.sellos);
+    ver('con el QR general la tarjeta es de la barbería', tc.tarjeta.tipo === 'local' && tc.tarjeta.automatica && !tc.tarjeta.barbero, JSON.stringify(tc.tarjeta));
     await cita(cliCarlos.id, dia(-15), 'atendida');
     tc = await tarjetaDe(tokCarlos);
     ver('dos cortes el mismo día suman solo 1', tc.tarjeta.sellos === 1, tc.tarjeta.sellos);
@@ -136,11 +139,13 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     await cita(cliCarlos.id, dia(-8), 'atendida');
     tc = await tarjetaDe(tokCarlos);
     ver('se reconoce por teléfono aunque esté dos veces en la agenda: 4 sellos', tc.tarjeta.sellos === 4 && tc.tarjeta.faltan === 1, JSON.stringify(tc.tarjeta));
+    ver('al cumplir 3 cortes con Kevin, su tarjeta pasó sola a ser de Kevin (sin perder sellos)', tc.tarjeta.tipo === 'barbero' && tc.tarjeta.barbero === 'Kevin',
+        JSON.stringify(tc.tarjeta));
     const quinta = await cita(cliCarlos.id, HOY, 'atendida');
     tc = await tarjetaDe(tokCarlos);
     ver('con el 5º corte completa la tarjeta', tc.tarjeta.disponibles === 1 && tc.tarjeta.faltan === 0, JSON.stringify(tc.tarjeta));
 
-    console.log('\n=== 4. USAR EL BENEFICIO (LO PAGA EL BARBERO) ===');
+    console.log('\n=== 4. USAR EL BENEFICIO (TARJETA DE KEVIN: LO PAGA KEVIN) ===');
     const busca = (await kevin('GET', '/api/fidelizacion/buscar?q=1111')).d;
     ver('el barbero lo encuentra por teléfono', busca.success && busca.tarjetas.length === 1);
     ver('al barbero no se le muestra el teléfono completo', busca.tarjetas[0].telefono.includes('•'), busca.tarjetas[0].telefono);
@@ -158,6 +163,7 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     const canje = await kevin('POST', '/api/fidelizacion/canjear', { tarjeta_id: idCarlos, cita_id: sexta.id });
     ver('Kevin aplica el beneficio en su cita', canje.d && canje.d.success, JSON.stringify(canje.d));
     ver('corte gratis: el cliente paga $0 y el descuento es $10.000', canje.d.cobrar === 0 && canje.d.monto === 10000, JSON.stringify(canje.d));
+    ver('como la tarjeta es de Kevin, lo paga Kevin', canje.d.paga === 'barbero' && canje.d.pagador === 'Kevin', JSON.stringify(canje.d));
     const otraVez = await kevin('POST', '/api/fidelizacion/canjear', { tarjeta_id: idCarlos, cita_id: sexta.id });
     ver('no se puede aplicar dos veces en la misma cita', otraVez.status === 409, otraVez.status);
     tc = await tarjetaDe(tokCarlos);
@@ -252,8 +258,8 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     ver('la lista muestra el premio de cada uno', lista.premios.some(p => p.barbero === 'Kevin' && p.descripcion === 'Cera para el pelo')
         && lista.premios.some(p => p.barbero === 'Gabriel' && p.descripcion === '20% de descuento en el corte'), JSON.stringify(lista.premios));
     tc = await tarjetaDe(tokCarlos);
-    ver('con premios distintos, la tarjeta dice "el 6º tiene premio"', tc.tarjeta.programa === 'Junta 5 cortes y el 6º tiene premio', tc.tarjeta.programa);
-    ver('y le muestra al cliente el premio de cada barbero', tc.tarjeta.premios.length === 2 && !tc.tarjeta.premio_unico);
+    ver('la tarjeta de Carlos (que es de Kevin) muestra el premio de Kevin', tc.tarjeta.programa === 'Junta 5 cortes con Kevin y con el 6º te llevas: Cera para el pelo'
+        && tc.tarjeta.premio === 'Cera para el pelo', tc.tarjeta.programa);
 
     // Carlos tiene su beneficio listo: lo usa con Kevin, que regala la cera
     const conKevin = await cita(cliCarlos.id, HOY, 'confirmada');
@@ -266,40 +272,104 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     const repK2 = (await kevin('GET', '/api/fidelizacion/canjes')).d;
     ver('queda a nombre de Kevin con el detalle del premio', repK2.por_barbero[0].monto === 8000 && repK2.canjes[0].premio === 'Cera para el pelo', JSON.stringify(repK2));
 
-    console.log('\n=== 11. TARJETA POR BARBERO ===');
-    ver('un barbero no puede cambiar el modo', (await kevin('PUT', '/api/fidelizacion/config', { modo: 'barbero' })).status === 403);
-    const modo = await admin('PUT', '/api/fidelizacion/config', { modo: 'barbero' });
-    ver('el admin cambia a "tarjeta por barbero"', modo.d.config.modo === 'barbero' && modo.d.programa === 'Junta 5 cortes con tu barbero y el 6º tiene premio', modo.d.programa);
-    const sofia = (await publico('POST', '/api/public/fidelizacion/inscribir', { nombre: 'Sofía', telefono: '966667777' })).d;
-    await sql(f, `UPDATE fid_tarjetas SET creada = ? WHERE token = ?`, [dia(-30), sofia.token]);
+    console.log('\n=== 11. TARJETA DE LA BARBERÍA, QR DE CADA BARBERO Y PASO A UN BARBERO ===');
+    const b3 = (await admin('POST', '/api/barbers', { name: 'Leo', specialty: 'F', schedule: '', contract_type: String(porcentaje.id), username: 'leo', password: 'clave123' })).d;
+    const leo = llamar((await login('leo', 'clave123')).token);
+    const inscribir = async (datos, diasAtras) => {
+        const r = (await publico('POST', '/api/public/fidelizacion/inscribir', datos)).d;
+        if (diasAtras) await sql(f, `UPDATE fid_tarjetas SET creada = ? WHERE token = ?`, [dia(-diasAtras), r.token]);
+        return r;
+    };
+    const idDe = async (q) => (await admin('GET', '/api/fidelizacion/buscar?q=' + encodeURIComponent(q))).d.tarjetas[0].id;
+
+    // a) De la barbería: cortes repartidos, ninguno llega a 3 con el mismo barbero
+    const sofia = await inscribir({ nombre: 'Sofía', telefono: '966667777' }, 30);
     const cliSofia = (await admin('POST', '/api/clients', { name: 'Sofía', phone: '966667777', email: '' })).d;
-    for (const d of [-25, -20, -15]) await cita(cliSofia.id, dia(d), 'atendida', b1.id);
-    for (const d of [-10, -5]) await cita(cliSofia.id, dia(d), 'atendida', b2.id);
+    await cita(cliSofia.id, dia(-25), 'atendida', b1.id);
+    await cita(cliSofia.id, dia(-20), 'atendida', b2.id);
+    await cita(cliSofia.id, dia(-15), 'atendida', b3.id);
+    await cita(cliSofia.id, dia(-10), 'atendida', b1.id);
+    await cita(cliSofia.id, dia(-5), 'atendida', b2.id);
     let ts = await tarjetaDe(sofia.token);
-    const kAmb = ts.tarjeta.ambitos.find(a => a.barbero === 'Kevin');
-    const gAmb = ts.tarjeta.ambitos.find(a => a.barbero === 'Gabriel');
-    ver('cada barbero lleva su cuenta: Kevin 3, Gabriel 2', kAmb && kAmb.sellos === 3 && gAmb && gAmb.sellos === 2, JSON.stringify(ts.tarjeta.ambitos));
-    ver('y cada uno con su premio', kAmb.premio === 'Cera para el pelo' && gAmb.premio === '20% de descuento en el corte');
-    for (const d of [-4, -3]) await cita(cliSofia.id, dia(d), 'atendida', b1.id);
-    ts = await tarjetaDe(sofia.token);
-    ver('con 5 cortes con Kevin completa SU tarjeta con Kevin', ts.tarjeta.ambitos[0].barbero === 'Kevin' && ts.tarjeta.ambitos[0].disponibles === 1, JSON.stringify(ts.tarjeta.ambitos));
-    const idSofia = (await admin('GET', '/api/fidelizacion/buscar?q=sof')).d.tarjetas[0].id;
-    const conGabriel = await cita(cliSofia.id, HOY, 'confirmada', b2.id);
-    const malG = await gabriel('POST', '/api/fidelizacion/canjear', { tarjeta_id: idSofia, cita_id: conGabriel.id });
-    ver('no lo puede usar con Gabriel (con él lleva 2)', malG.status === 400 && /Gabriel/.test(malG.d.error), JSON.stringify(malG.d));
+    ver('con 5 cortes repartidos entre 3 barberos sigue siendo de la barbería y completa', ts.tarjeta.tipo === 'local' && ts.tarjeta.disponibles === 1, JSON.stringify(ts.tarjeta));
+    ver('su premio es el del local (30% de descuento)', ts.tarjeta.premio === '30% de descuento en el corte', ts.tarjeta.premio);
+    const idSofia = await idDe('sof');
     const fichaS = (await admin('GET', '/api/fidelizacion/tarjetas/' + idSofia)).d;
-    ver('la ficha no ofrece la cita con Gabriel', !fichaS.citas_para_beneficio.some(c => c.id === conGabriel.id));
-    const conKevin2 = await cita(cliSofia.id, HOY, 'confirmada', b1.id);
-    const okK = (await kevin('POST', '/api/fidelizacion/canjear', { tarjeta_id: idSofia, cita_id: conKevin2.id })).d;
-    ver('sí lo usa con Kevin', okK.success && okK.premio === 'Cera para el pelo', JSON.stringify(okK));
-    // Referido: el sello va al barbero que le hizo el primer corte al amigo
-    const tomas = (await publico('POST', '/api/public/fidelizacion/inscribir', { nombre: 'Tomás', telefono: '977778888', ref: ts.tarjeta.codigo })).d;
+    ver('la ficha muestra que lleva 2 cortes con un mismo barbero (le falta 1 para pasar)', fichaS.tarjeta.camino && fichaS.tarjeta.camino.cortes === 2, JSON.stringify(fichaS.tarjeta.camino));
+    ver('y el admin recibe la lista de barberos para cambiar el tipo', Array.isArray(fichaS.barberos) && fichaS.barberos.length === 3);
+    ver('al barbero no se le manda esa lista', (await kevin('GET', '/api/fidelizacion/tarjetas/' + idSofia)).d.barberos === undefined);
+    const conLeo = await cita(cliSofia.id, HOY, 'confirmada', b3.id);
+    ver('Gabriel no puede aplicarlo en una cita de Leo', (await gabriel('POST', '/api/fidelizacion/canjear', { tarjeta_id: idSofia, cita_id: conLeo.id })).status === 403);
+    const okL = (await leo('POST', '/api/fidelizacion/canjear', { tarjeta_id: idSofia, cita_id: conLeo.id })).d;
+    ver('Leo lo aplica: 30% de descuento ($3.000) y lo paga el local', okL.success && okL.paga === 'local' && okL.monto === 3000 && okL.cobrar === 7000, JSON.stringify(okL));
+    const repL = (await leo('GET', '/api/fidelizacion/canjes')).d;
+    ver('en "Premios entregados" de Leo aparece a cargo del local, no de él', repL.canjes.length === 1 && repL.canjes[0].paga === 'local'
+        && repL.por_barbero.length === 1 && repL.por_barbero[0].barbero === 'El local' && repL.por_barbero[0].monto === 3000, JSON.stringify(repL.por_barbero));
+    const repA2 = (await admin('GET', '/api/fidelizacion/canjes')).d;
+    const fila = (n) => repA2.por_barbero.find(x => x.barbero === n);
+    ver('el admin ve por separado lo que paga Kevin ($8.000) y lo que paga el local ($3.000)', fila('Kevin') && fila('Kevin').monto === 8000
+        && fila('El local') && fila('El local').monto === 3000, JSON.stringify(repA2.por_barbero));
+
+    // b) Pasa sola a un barbero al cumplir 3 cortes con él, sin perder sellos
+    const tomas = await inscribir({ nombre: 'Tomás', telefono: '977778888' }, 30);
     const cliTomas = (await admin('POST', '/api/clients', { name: 'Tomás', phone: '977778888', email: '' })).d;
-    await cita(cliTomas.id, HOY, 'atendida', b2.id);
-    ts = await tarjetaDe(sofia.token);
-    ver('su amigo se cortó con Gabriel: Sofía gana el sello en su cuenta con Gabriel (2 -> 3)',
-        tomas.success && ts.tarjeta.ambitos.find(a => a.barbero === 'Gabriel').sellos === 3, JSON.stringify(ts.tarjeta.ambitos));
-    await admin('PUT', '/api/fidelizacion/config', { modo: 'local' });
+    await cita(cliTomas.id, dia(-20), 'atendida', b1.id);
+    await cita(cliTomas.id, dia(-15), 'atendida', b2.id);
+    await cita(cliTomas.id, dia(-10), 'atendida', b1.id);
+    let tt = await tarjetaDe(tomas.token);
+    ver('con 2 cortes con Kevin sigue siendo de la barbería', tt.tarjeta.tipo === 'local' && tt.tarjeta.sellos === 3, JSON.stringify(tt.tarjeta));
+    await cita(cliTomas.id, dia(-5), 'atendida', b1.id);
+    tt = await tarjetaDe(tomas.token);
+    ver('al 3er corte con Kevin pasa a ser de Kevin y conserva sus 4 sellos (incluido el de Gabriel)', tt.tarjeta.tipo === 'barbero' && tt.tarjeta.barbero === 'Kevin'
+        && tt.tarjeta.sellos === 4 && tt.tarjeta.premio === 'Cera para el pelo', JSON.stringify(tt.tarjeta));
+    await cita(cliTomas.id, dia(-2), 'atendida', b2.id);
+    tt = await tarjetaDe(tomas.token);
+    ver('desde ahí, un corte con Gabriel ya no suma', tt.tarjeta.sellos === 4, tt.tarjeta.sellos);
+    await cita(cliTomas.id, dia(-1), 'atendida', b1.id);
+    const idTomas = await idDe('tom');
+    const conG = await cita(cliTomas.id, HOY, 'confirmada', b2.id);
+    const malG = await gabriel('POST', '/api/fidelizacion/canjear', { tarjeta_id: idTomas, cita_id: conG.id });
+    ver('completa con Kevin y NO lo puede usar con Gabriel', malG.status === 400 && /Kevin/.test(malG.d.error), JSON.stringify(malG.d));
+    ver('la ficha no ofrece la cita con Gabriel', !(await admin('GET', '/api/fidelizacion/tarjetas/' + idTomas)).d.citas_para_beneficio.some(c => c.id === conG.id));
+    const conK = await cita(cliTomas.id, HOY, 'confirmada', b1.id);
+    const okK = (await kevin('POST', '/api/fidelizacion/canjear', { tarjeta_id: idTomas, cita_id: conK.id })).d;
+    ver('con Kevin sí: la cera, y la paga Kevin', okK.success && okK.premio === 'Cera para el pelo' && okK.paga === 'barbero' && okK.monto === 8000, JSON.stringify(okK));
+
+    // c) QR personal de un barbero
+    const progG = (await publico('GET', `/api/public/fidelizacion/programa?barbero=${b2.id}`)).d;
+    ver('el QR de Gabriel muestra su tarjeta y su premio', progG.barbero === 'Gabriel' && progG.programa === 'Junta 5 cortes con Gabriel y el 6º va con 20% de descuento', JSON.stringify(progG));
+    const vale = await inscribir({ nombre: 'Valentina', telefono: '921213434', barbero: b2.id }, 10);
+    ver('se inscribe con el QR de Gabriel', vale.success && vale.con_barbero, JSON.stringify(vale));
+    const cliVale = (await admin('POST', '/api/clients', { name: 'Valentina', phone: '921213434', email: '' })).d;
+    await cita(cliVale.id, dia(-8), 'atendida', b1.id);
+    await cita(cliVale.id, dia(-6), 'atendida', b2.id);
+    let tv = await tarjetaDe(vale.token);
+    ver('su tarjeta es con Gabriel desde el principio y solo suman sus cortes', tv.tarjeta.tipo === 'barbero' && tv.tarjeta.barbero === 'Gabriel'
+        && tv.tarjeta.sellos === 1 && tv.tarjeta.premio === '20% de descuento en el corte', JSON.stringify(tv.tarjeta));
+    const uriel = await inscribir({ nombre: 'Uriel', telefono: '923234545', barbero: b2.id, ref: tv.tarjeta.codigo }, 3);
+    ver('un invitado parte con tarjeta de la barbería, aunque venga con el QR de un barbero', uriel.success && uriel.referido && !uriel.con_barbero
+        && (await tarjetaDe(uriel.token)).tarjeta.tipo === 'local');
+    const ivan = await inscribir({ nombre: 'Iván', telefono: '924245656', barbero: 99999 });
+    ver('un QR con un barbero que no existe da tarjeta de la barbería', ivan.success && (await tarjetaDe(ivan.token)).tarjeta.tipo === 'local');
+    const cliUriel = (await admin('POST', '/api/clients', { name: 'Uriel', phone: '923234545', email: '' })).d;
+    await cita(cliUriel.id, dia(-1), 'atendida', b1.id);
+    tv = await tarjetaDe(vale.token);
+    ver('si el amigo se corta con otro barbero, el sello no va a la tarjeta de Gabriel', tv.tarjeta.sellos === 1 && tv.tarjeta.referidos.invitados === 1
+        && tv.tarjeta.referidos.efectivos === 0, JSON.stringify(tv.tarjeta));
+
+    // d) Solo el admin cambia el tipo; el cambio vale desde hoy
+    const idVale = await idDe('valen');
+    ver('un barbero no puede cambiar el tipo de una tarjeta', (await gabriel('PUT', `/api/fidelizacion/tarjetas/${idVale}/tipo`, { tipo: 'local' })).status === 403);
+    const aLocal = (await admin('PUT', `/api/fidelizacion/tarjetas/${idVale}/tipo`, { tipo: 'local' })).d;
+    ver('el admin la deja "de la barbería, fija" y los sellos de antes se mantienen', aLocal.success && aLocal.tarjeta.tipo === 'local'
+        && !aLocal.tarjeta.automatica && aLocal.tarjeta.sellos === 1 && aLocal.tarjeta.paga === 'local', JSON.stringify(aLocal.tarjeta));
+    for (const d of [1, 2, 3]) await cita(cliVale.id, dia(d), 'atendida', b1.id);
+    tv = await tarjetaDe(vale.token);
+    ver('fija: aunque sume 3 cortes con Kevin, no pasa a Kevin', tv.tarjeta.tipo === 'local' && tv.tarjeta.sellos === 4, JSON.stringify(tv.tarjeta));
+    ver('no acepta un barbero que no existe', (await admin('PUT', `/api/fidelizacion/tarjetas/${idVale}/tipo`, { tipo: 'barbero', barber_id: 99999 })).status === 400);
+    const aKevin = (await admin('PUT', `/api/fidelizacion/tarjetas/${idVale}/tipo`, { tipo: 'barbero', barber_id: b1.id })).d;
+    ver('el admin la asigna a Kevin: su premio y lo paga él', aKevin.success && aKevin.tarjeta.barbero === 'Kevin' && aKevin.tarjeta.premio === 'Cera para el pelo'
+        && aKevin.tarjeta.paga === 'barbero' && aKevin.tarjeta.origen === 'admin' && aKevin.tarjeta.sellos === 4, JSON.stringify(aKevin.tarjeta));
 
     console.log('\n=== 12. RECORDATORIO QUE APRENDE CADA CUÁNTO VIENE ===');
     const inscribirCon = async (nombre, tel) => {

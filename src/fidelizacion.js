@@ -28,12 +28,18 @@
 //   - La cita en que se usa el beneficio NO suma sello.
 //   - Referidos: gana UN sello el que invitó, cuando su amigo es cliente nuevo
 //     (sin cortes atendidos antes de inscribirse) y hace su primer corte.
-//   - El premio lo define y lo paga el barbero que atiende la cita donde se usa:
-//     la página de control muestra cuánto suma por barbero. La caja de la agenda
-//     NO se modifica.
-//   - Dos modos (Ajustes): "toda la barbería" (los sellos se juntan con cualquier
-//     barbero) o "por barbero" (cada barbero lleva su propia cuenta de sellos con
-//     el cliente; el sello de un referido va al barbero que le hizo su primer corte).
+//   - DOS TIPOS DE TARJETA, según el QR con que se inscribe el cliente (él no elige):
+//      * De la barbería (QR general del local, y siempre la de un invitado):
+//        los sellos se juntan con cualquier barbero; el premio es el del local y
+//        lo paga el local. Cuando el cliente lleva 3 cortes (Ajustes) con un mismo
+//        barbero, la tarjeta pasa sola a ser de ese barbero, con los sellos que ya
+//        tenía. Desde ahí solo suman los cortes con él.
+//      * De un barbero (QR personal del barbero): solo suman los cortes con él,
+//        el premio es el suyo, lo paga él y solo se usa en un corte con él.
+//     Solo el admin cambia el tipo de una tarjeta. Cada cambio vale desde ese día:
+//     los cortes de antes se cuentan con la regla de antes (no se pierden sellos).
+//   - La caja de la agenda NO se modifica: "Premios entregados" muestra cuánto
+//     paga cada barbero y cuánto el local.
 //   - El recordatorio "ya toca corte" aprende cada cuánto viene cada cliente
 //     (la mediana de sus últimos cortes) y avisa unos días después de esa fecha.
 // =====================================================================
@@ -107,6 +113,32 @@ module.exports = function iniciarFidelizacion(h) {
         // Columnas que llegaron después: se agregan sin tocar lo ya guardado
         const columnas = (await todas(fdb, `PRAGMA table_info(fid_canjes)`)).map(c => c.name);
         if (!columnas.includes('texto')) await ejecutar(fdb, `ALTER TABLE fid_canjes ADD COLUMN texto TEXT`);
+        // Quién paga el premio: 'local' o 'barbero' (los canjes antiguos los pagaba el barbero)
+        if (!columnas.includes('paga')) await ejecutar(fdb, `ALTER TABLE fid_canjes ADD COLUMN paga TEXT`);
+        // El tipo de cada tarjeta y sus cambios en el tiempo (JSON). Vacío = de la barbería, automática.
+        const colTarjetas = (await todas(fdb, `PRAGMA table_info(fid_tarjetas)`)).map(c => c.name);
+        if (!colTarjetas.includes('periodos')) {
+            // Todo junto o nada: si algo falla a la mitad, la base queda como estaba
+            await ejecutar(fdb, 'BEGIN');
+            try {
+                await ejecutar(fdb, `ALTER TABLE fid_tarjetas ADD COLUMN periodos TEXT`);
+                // Las tarjetas que ya existían no pierden nada: lo de antes de hoy se sigue
+                // contando como tarjeta de la barbería, y la regla nueva (pasar a un barbero
+                // al cumplir N cortes con él) corre desde hoy.
+                const dia = fechaLocal(new Date());
+                const viejas = await todas(fdb, `SELECT id, creada FROM fid_tarjetas`);
+                for (const t of viejas) {
+                    const periodos = t.creada < dia
+                        ? [{ desde: t.creada, regla: 'local', por: 'antes' }, { desde: dia, regla: 'auto', por: 'inscripcion' }]
+                        : [{ desde: t.creada, regla: 'auto', por: 'inscripcion' }];
+                    await ejecutar(fdb, `UPDATE fid_tarjetas SET periodos = ? WHERE id = ?`, [JSON.stringify(periodos), t.id]);
+                }
+                await ejecutar(fdb, 'COMMIT');
+            } catch (e) {
+                await ejecutar(fdb, 'ROLLBACK').catch(() => null);
+                throw e;
+            }
+        }
     })();
     listo.catch(e => console.error('⚠️  Tarjeta de fidelización: no se pudo preparar su base:', e.message));
 
@@ -116,10 +148,12 @@ module.exports = function iniciarFidelizacion(h) {
     const POR_DEFECTO = {
         activo: '1',          // inscripciones abiertas
         meta: '5',            // sellos para ganar el beneficio
-        tipo: 'gratis',       // premio del local (para el barbero que no eligió el suyo): gratis | descuento
+        tipo: 'gratis',       // premio del local: gratis | descuento | producto
         porcentaje: '50',     // solo si es descuento
-        modo: 'local',        // local: sellos con cualquier barbero | barbero: cada barbero lleva su cuenta
-        avisos: '0',          // recordatorios automáticos por correo (parten apagados)
+        texto: '',            // solo si es producto: qué se regala
+        valor: '',            // solo si es producto: cuánto vale
+        evoluciona: '3',      // cortes con un mismo barbero para que la tarjeta de la barbería pase a ser suya
+        avisos: '0',         // recordatorios automáticos por correo (parten apagados)
         margen: '3',          // días de atraso, sobre lo que suele demorar el cliente, antes del "ya toca corte"
         dias_vuelve: '30',    // si todavía no se sabe cada cuánto viene, se usa esto
         ultimo_envio: ''      // último día en que corrieron los recordatorios
@@ -130,12 +164,17 @@ module.exports = function iniciarFidelizacion(h) {
         const filas = await todas(fdb, `SELECT clave, valor FROM fid_config`);
         const v = { ...POR_DEFECTO };
         filas.forEach(f => { v[f.clave] = f.valor; });
+        const valor = Math.round(Number(v.valor) || 0);
+        // Un producto sin nombre o sin valor no sirve de premio: se vuelve al corte gratis
+        const producto = v.tipo === 'producto' && String(v.texto || '').length >= 3 && valor > 0;
         return {
             activo: v.activo === '1',
             meta: entre(v.meta, 2, 20, 5),
-            tipo: v.tipo === 'descuento' ? 'descuento' : 'gratis',
+            tipo: producto ? 'producto' : (v.tipo === 'descuento' ? 'descuento' : 'gratis'),
             porcentaje: entre(v.porcentaje, 5, 100, 50),
-            modo: v.modo === 'barbero' ? 'barbero' : 'local',
+            texto: producto ? String(v.texto) : '',
+            valor: producto ? valor : null,
+            evoluciona: entre(v.evoluciona, 2, 20, 3),
             avisos: v.avisos === '1',
             margen: entre(v.margen, 1, 15, 3),
             dias_vuelve: entre(v.dias_vuelve, 7, 120, 30),
@@ -147,8 +186,11 @@ module.exports = function iniciarFidelizacion(h) {
                        ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor`, [clave, String(valor)]);
 
     // ---------------------------------------------------------------
-    //  Premios: cada barbero elige el suyo; si no eligió, va el del local
+    //  Premios: el del local (tarjetas de la barbería, lo paga el local) y el de
+    //  cada barbero (sus tarjetas, lo paga él; si no eligió, da el del local)
     // ---------------------------------------------------------------
+    const textoProducto = (t) => String(t || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const valorProducto = (v) => Math.round(Number(String(v === undefined || v === null ? '' : v).replace(/\D/g, '')));
     const describirPremio = (p) => p.tipo === 'gratis' ? 'Corte gratis'
         : p.tipo === 'descuento' ? `${p.porcentaje}% de descuento en el corte`
         : String(p.texto || 'Premio sorpresa');
@@ -156,7 +198,7 @@ module.exports = function iniciarFidelizacion(h) {
     const frasePremio = (p, n) => p.tipo === 'gratis' ? `y el ${n}º va gratis`
         : p.tipo === 'descuento' ? `y el ${n}º va con ${p.porcentaje}% de descuento`
         : `y con el ${n}º te llevas: ${p.texto}`;
-    // Lo que paga el barbero y lo que paga el cliente en la cita del premio
+    // Lo que paga quien asume el premio (el barbero o el local) y lo que paga el cliente
     const montosPremio = (p, precio) => {
         if (p.tipo === 'gratis') return { monto: precio, cobrar: 0 };
         if (p.tipo === 'descuento') { const m = Math.round(precio * p.porcentaje / 100); return { monto: m, cobrar: precio - m }; }
@@ -164,24 +206,21 @@ module.exports = function iniciarFidelizacion(h) {
     };
 
     async function leerPremios(cfg) {
-        const defecto = { tipo: cfg.tipo, porcentaje: cfg.porcentaje, texto: null, valor: null, propio: false };
+        const defecto = { tipo: cfg.tipo, porcentaje: cfg.porcentaje, texto: cfg.texto || null, valor: cfg.valor, propio: false };
         const barberos = await todas(db, `SELECT id, name, IFNULL(status, 'activo') as status FROM barbers ORDER BY id`);
         const filas = await todas(fdb, `SELECT * FROM fid_premios`);
         const porBarbero = new Map(filas.map(f => [f.barber_id, { tipo: f.tipo, porcentaje: f.porcentaje, texto: f.texto, valor: f.valor, propio: true }]));
         const nombres = new Map(barberos.map(b => [b.id, b.name]));
+        const activos = new Set(barberos.filter(b => b.status !== 'inactivo').map(b => b.id));
         const de = (barberId) => porBarbero.get(Number(barberId)) || defecto;
-        const lista = barberos.filter(b => b.status !== 'inactivo').map(b => ({ barber_id: b.id, barbero: b.name, ...de(b.id), descripcion: describirPremio(de(b.id)) }));
-        // Si todos los barberos dan lo mismo, la tarjeta lo dice directo
-        const distintos = new Set(lista.map(x => x.descripcion));
-        const unico = lista.length === 0 ? defecto : (distintos.size === 1 ? de(lista[0].barber_id) : null);
-        return { defecto, de, lista, unico, nombres };
+        const lista = barberos.filter(b => activos.has(b.id)).map(b => ({ barber_id: b.id, barbero: b.name, ...de(b.id), descripcion: describirPremio(de(b.id)),
+            enlace: enlaceBarbero(b.id) }));
+        return { defecto, de, lista, nombres, activos };
     }
 
-    const textoPrograma = (cfg, premios) => {
-        const conQuien = cfg.modo === 'barbero' ? ' con tu barbero' : '';
-        return premios.unico ? `Junta ${cfg.meta} cortes${conQuien} ${frasePremio(premios.unico, cfg.meta + 1)}`
-            : `Junta ${cfg.meta} cortes${conQuien} y el ${cfg.meta + 1}º tiene premio`;
-    };
+    // "Junta 5 cortes y el 6º va gratis" / "Junta 5 cortes con Kevin y con el 6º te llevas: Cera"
+    const textoPrograma = (cfg, premio, barbero) =>
+        `Junta ${cfg.meta} cortes${barbero ? ` con ${barbero}` : ''} ${frasePremio(premio, cfg.meta + 1)}`;
 
     // ---------------------------------------------------------------
     //  Ayudantes generales
@@ -194,6 +233,7 @@ module.exports = function iniciarFidelizacion(h) {
     const correoValido = (c) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(c || ''));
     const tokenValido = (t) => /^[A-Za-z0-9_-]{20,64}$/.test(String(t || ''));
     const enlaceTarjeta = (t) => `${CONFIG.URL_PUBLICA}${RUTA}/t/${t.token}`;
+    const enlaceBarbero = (barberId) => `${CONFIG.URL_PUBLICA}${RUTA}?barbero=${barberId}`;   // su QR personal
     const nuevoToken = () => crypto.randomBytes(18).toString('base64url');
     const ocultarTelefono = (t) => String(t || '').replace(/\d(?=(?:\D*\d){4})/g, '•');
     const ocultarCorreo = (c) => { const [u, d] = String(c || '').split('@'); return d ? `${u.slice(0, 2)}•••@${d}` : ''; };
@@ -222,14 +262,72 @@ module.exports = function iniciarFidelizacion(h) {
         || (req.socket && req.socket.remoteAddress) || '').trim();
 
     // ---------------------------------------------------------------
+    //  EL TIPO DE CADA TARJETA EN EL TIEMPO
+    //  "periodos" guarda cada tipo que tuvo la tarjeta y desde qué día:
+    //    auto     de la barbería; pasa sola a un barbero al cumplir N cortes con él
+    //    local    de la barbería, fija (no pasa a ningún barbero)
+    //    barbero  de un barbero (por su QR, porque el admin la asignó, o porque pasó sola)
+    //  Cada corte se cuenta con la regla que tenía la tarjeta ese día.
+    // ---------------------------------------------------------------
+    const REGLAS = ['auto', 'local', 'barbero'];
+    function leerPeriodos(t) {
+        let p = null;
+        try { p = JSON.parse(t.periodos || 'null'); } catch (e) { p = null; }
+        p = (Array.isArray(p) ? p : []).filter(x => x && REGLAS.includes(x.regla) && /^\d{4}-\d{2}-\d{2}$/.test(String(x.desde))
+            && (x.regla !== 'barbero' || Number(x.barber_id) > 0));
+        if (!p.length) p = [{ desde: t.creada, regla: 'auto', por: 'inscripcion' }];
+        p.sort((a, b) => a.desde.localeCompare(b.desde));
+        // El primer tipo vale desde la inscripción
+        if (t.creada && t.creada < p[0].desde) p[0] = { ...p[0], desde: t.creada };
+        return p;
+    }
+
+    // Arma los tramos de la tarjeta, incluido el paso automático a un barbero.
+    // "cortes" son los de después de la inscripción, ordenados.
+    function tramosDeTarjeta(t, cortes, cfg) {
+        const periodos = leerPeriodos(t);
+        const tramos = [];
+        periodos.forEach((p, i) => {
+            const hasta = periodos[i + 1] ? periodos[i + 1].desde : null;   // sin incluir
+            const tramo = { desde: p.desde, regla: p.regla, barber_id: p.regla === 'barbero' ? Number(p.barber_id) : null,
+                origen: p.por || 'inscripcion' };
+            tramos.push(tramo);
+            if (p.regla !== 'auto') return;
+            // Cuántos días distintos se ha cortado con cada barbero en este tramo
+            const dias = new Map();
+            for (const c of cortes) {
+                if (c.date < p.desde || (hasta && c.date >= hasta)) continue;
+                const b = Number(c.barber_id) || 0;
+                if (!b) continue;
+                if (!dias.has(b)) dias.set(b, new Set());
+                dias.get(b).add(c.date);
+                if (dias.get(b).size >= cfg.evoluciona) {
+                    // Este corte todavía cuenta como de la barbería; desde el día siguiente, solo los de él
+                    const desde = sumarDias(c.date, 1);
+                    if (!hasta || desde < hasta) tramos.push({ desde, regla: 'barbero', barber_id: b, origen: 'evolucion', cumplio: c.date });
+                    return;
+                }
+            }
+            // Todavía no pasa a nadie: con quién va más cerca (lo ve el equipo en la ficha)
+            let mejor = null;
+            dias.forEach((s, b) => { if (!mejor || s.size > mejor.cortes) mejor = { barber_id: b, cortes: s.size }; });
+            tramo.camino = mejor;
+        });
+        const reglaEn = (fecha) => { let r = tramos[0]; for (const x of tramos) if (x.desde <= fecha) r = x; return r; };
+        const cuenta = (c) => { const r = reglaEn(c.date); return r.regla !== 'barbero' || Number(c.barber_id) === r.barber_id; };
+        return { tramos, actual: tramos[tramos.length - 1], reglaEn, cuenta };
+    }
+
+    // ---------------------------------------------------------------
     //  EL CÁLCULO: sellos, beneficios y referidos de cada tarjeta.
     //  No se guardan los sellos: se cuentan siempre desde las citas atendidas.
     //  Así, si una cita deja de estar atendida, el sello desaparece solo.
+    //  "excluirCita" calcula como si esa cita no existiera (para saber si el
+    //  premio se puede usar en ella).
     // ---------------------------------------------------------------
     async function calcular(opciones = {}) {
         const cfg = await leerConfig();
         const premios = await leerPremios(cfg);
-        const porBarbero = cfg.modo === 'barbero';
         const tarjetas = await todas(fdb, `SELECT * FROM fid_tarjetas ORDER BY id`);
         const canjes = await todas(fdb, `SELECT * FROM fid_canjes ORDER BY fecha, id`);
 
@@ -243,33 +341,36 @@ module.exports = function iniciarFidelizacion(h) {
         const citas = ids.length ? await todas(db, `SELECT a.id, a.client_id, a.date, a.time, a.barber_id, a.service_ids
             FROM appointments a WHERE a.status = 'atendida' AND a.client_id IN (SELECT value FROM json_each(?))`,
             [JSON.stringify(ids)]) : [];
+        const fuera = opciones.excluirCita ? Number(opciones.excluirCita) : null;
         const cortesPorCola = new Map();
-        citas.filter(c => esCorte(c.service_ids)).forEach(c => {
+        citas.filter(c => esCorte(c.service_ids) && c.id !== fuera).forEach(c => {
             const k = colaDeCliente.get(c.client_id);
             if (!cortesPorCola.has(k)) cortesPorCola.set(k, []);
             cortesPorCola.get(k).push(c);
         });
 
-        const excluidas = new Set(canjes.map(c => c.cita_id));
-        if (opciones.excluirCita) excluidas.add(Number(opciones.excluirCita));
+        const canjeadas = new Set(canjes.map(c => c.cita_id));
         const canjesPorTarjeta = new Map();
         canjes.forEach(c => {
             if (!canjesPorTarjeta.has(c.tarjeta_id)) canjesPorTarjeta.set(c.tarjeta_id, []);
             canjesPorTarjeta.get(c.tarjeta_id).push(c);
         });
 
-        // Primera pasada: visitas propias de cada tarjeta
+        // Primera pasada: el tipo y las visitas propias de cada tarjeta
         const estados = new Map();
         tarjetas.forEach(t => {
             const cortes = (cortesPorCola.get(t.cola) || []).slice()
                 .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
             const previas = cortes.filter(c => c.date < t.creada).length;
-            // Un sello por día como máximo (por barbero, si cada barbero lleva su cuenta)
+            const desdeInscripcion = cortes.filter(c => c.date >= t.creada);
+            const tipo = tramosDeTarjeta(t, desdeInscripcion, cfg);
+            // Un sello por día como máximo; el corte donde se usó un premio no suma
             const vistos = new Set();
             const visitas = [];
-            cortes.filter(c => c.date >= t.creada && !excluidas.has(c.id)).forEach(c => {
-                const clave = porBarbero ? `${c.date}|${c.barber_id}` : c.date;
-                if (!vistos.has(clave)) { vistos.add(clave); visitas.push(c); }
+            desdeInscripcion.forEach(c => {
+                if (canjeadas.has(c.id) || vistos.has(c.date) || !tipo.cuenta(c)) return;
+                vistos.add(c.date);
+                visitas.push(c);
             });
             const ultima = cortes.length ? cortes[cortes.length - 1].date : null;
 
@@ -287,74 +388,54 @@ module.exports = function iniciarFidelizacion(h) {
                     : (ultimos[ultimos.length / 2 - 1] + ultimos[ultimos.length / 2]) / 2;
                 frecuencia = Math.min(90, Math.max(7, Math.round(m)));
             }
-            estados.set(t.id, { tarjeta: t, previas, visitas, ultima_visita: ultima, frecuencia,
-                canjes: canjesPorTarjeta.get(t.id) || [] });
+
+            const actual = tipo.actual;
+            const deBarbero = actual.regla === 'barbero';
+            estados.set(t.id, { tarjeta: t, previas, visitas, primer_corte: desdeInscripcion[0] || null,
+                ultima_visita: ultima, frecuencia, canjes: canjesPorTarjeta.get(t.id) || [], tipo,
+                barber_id: deBarbero ? actual.barber_id : null,
+                barbero: deBarbero ? (premios.nombres.get(actual.barber_id) || 'su barbero') : null,
+                premio: deBarbero ? premios.de(actual.barber_id) : premios.defecto,
+                paga: deBarbero ? 'barbero' : 'local' });
         });
 
-        // Segunda pasada: referidos que ya cuentan y la cuenta de sellos de cada "ámbito"
-        // (uno solo en el modo de toda la barbería; uno por barbero en el otro modo)
+        // Segunda pasada: referidos que ya cuentan y la cuenta de sellos.
+        // El sello del que invitó cuenta si el primer corte del amigo habría contado
+        // en su tarjeta (en una tarjeta de barbero, tiene que ser con ese barbero).
         estados.forEach((e, id) => {
             const invitados = tarjetas.filter(r => r.referido_por === id);
             const efectivos = invitados.filter(r => {
                 const er = estados.get(r.id);
-                return er.previas === 0 && er.visitas.length >= 1;
+                return er.previas === 0 && er.primer_corte && e.tipo.cuenta(er.primer_corte);
             });
-            const ambitos = new Map();
-            const ambito = (barberId) => {
-                const k = porBarbero ? Number(barberId) || 0 : 0;
-                if (!ambitos.has(k)) ambitos.set(k, { barber_id: porBarbero ? k : null, sellos: 0, usados: 0, canjes: 0 });
-                return ambitos.get(k);
-            };
-            if (!porBarbero) ambito(0);
-            e.visitas.forEach(v => { ambito(v.barber_id).sellos++; });
-            // El sello del referido va al barbero que le hizo su primer corte al amigo
-            efectivos.forEach(r => { ambito(estados.get(r.id).visitas[0].barber_id).sellos++; });
-            e.canjes.forEach(c => { const a = ambito(c.barber_id); a.usados += Number(c.sellos_usados || 0); a.canjes++; });
-
-            const lista = [...ambitos.values()].map(a => {
-                const actuales = a.sellos - a.usados;
-                const disponibles = actuales >= cfg.meta ? Math.floor(actuales / cfg.meta) : 0;
-                return { ...a, barbero: a.barber_id ? (premios.nombres.get(a.barber_id) || '') : null,
-                    progreso: Math.max(0, actuales - disponibles * cfg.meta), disponibles,
-                    faltan: disponibles > 0 ? 0 : Math.max(0, cfg.meta - Math.max(0, actuales)) };
-            }).sort((a, b) => (b.disponibles - a.disponibles) || (b.progreso - a.progreso));
-            const principal = lista[0] || { barber_id: null, barbero: null, sellos: 0, progreso: 0, disponibles: 0, faltan: cfg.meta, canjes: 0 };
-
+            const sellos = e.visitas.length + efectivos.length;
+            const usados = e.canjes.reduce((s, c) => s + Number(c.sellos_usados || 0), 0);
+            const actuales = sellos - usados;
+            const disponibles = actuales >= cfg.meta ? Math.floor(actuales / cfg.meta) : 0;
             Object.assign(e, {
                 referidos: { invitados: invitados.length, efectivos: efectivos.length, lista: invitados.map(r => ({
                     id: r.id, nombre: r.nombre, cuenta: efectivos.includes(r) })) },
-                ambitos: lista,
-                principal,
-                sellos_totales: e.visitas.length + efectivos.length,
-                progreso: principal.progreso,
-                disponibles: lista.reduce((s, a) => s + a.disponibles, 0),
-                faltan: principal.faltan
+                sellos_totales: sellos,
+                progreso: Math.max(0, actuales - disponibles * cfg.meta),
+                disponibles,
+                faltan: disponibles > 0 ? 0 : Math.max(0, cfg.meta - Math.max(0, actuales))
             });
         });
         return { cfg, premios, tarjetas, canjes, estados, colaDeCliente };
     }
 
-    // El ámbito donde se cuenta una cita: el único (toda la barbería) o el de su barbero
-    const ambitoDeCita = (e, cfg, barberId) => cfg.modo === 'barbero'
-        ? e.ambitos.find(a => String(a.barber_id) === String(barberId))
-        : e.ambitos[0];
-
-    const vistaAmbito = (a, premios) => ({
-        barber_id: a.barber_id, barbero: a.barbero, sellos: a.progreso, disponibles: a.disponibles, faltan: a.faltan,
-        premio: a.barber_id ? describirPremio(premios.de(a.barber_id)) : null
-    });
-
     // Lo que ve el cliente en su tarjeta (sin teléfono ni correo completos)
-    const vistaCliente = (e, cfg, premios) => ({
+    const vistaCliente = (e, cfg) => ({
         nombre: e.tarjeta.nombre,
         codigo: e.tarjeta.codigo,
         miembro_desde: e.tarjeta.creada,
         meta: cfg.meta,
-        modo: cfg.modo,
-        programa: textoPrograma(cfg, premios),
-        premio_unico: premios.unico ? describirPremio(premios.unico) : null,
-        premios: premios.lista.map(p => ({ barbero: p.barbero, premio: p.descripcion })),
-        ambitos: e.ambitos.map(a => vistaAmbito(a, premios)),
+        tipo: e.barber_id ? 'barbero' : 'local',
+        barbero: e.barbero,
+        automatica: e.tipo.actual.regla === 'auto',
+        evoluciona: cfg.evoluciona,
+        programa: textoPrograma(cfg, e.premio, e.barbero),
+        premio: describirPremio(e.premio),
         sellos: e.progreso,
         disponibles: e.disponibles,
         faltan: e.faltan,
@@ -369,16 +450,27 @@ module.exports = function iniciarFidelizacion(h) {
     });
 
     // Lo que ve el equipo en la página de control
-    const vistaEquipo = (e, cfg, premios) => ({
-        id: e.tarjeta.id,
-        ...vistaCliente(e, cfg, premios),
-        telefono: e.tarjeta.telefono,
-        correo: e.tarjeta.correo || '',
-        enlace: enlaceTarjeta(e.tarjeta),
-        era_cliente: e.previas > 0,
-        frecuencia: e.frecuencia,
-        referido_por: e.tarjeta.referido_por || null
-    });
+    const vistaEquipo = (e, cfg, premios) => {
+        const a = e.tipo.actual;
+        return {
+            id: e.tarjeta.id,
+            ...vistaCliente(e, cfg),
+            regla: a.regla,                     // auto | local | barbero
+            barber_id: e.barber_id,
+            origen: a.origen,                   // inscripcion | referido | qr | admin | evolucion
+            tipo_desde: a.desde,
+            cumplio: a.cumplio || null,         // si pasó sola a un barbero: el día del corte que la hizo pasar
+            camino: a.camino ? { barbero: premios.nombres.get(a.camino.barber_id) || '', cortes: a.camino.cortes } : null,
+            paga: e.paga,
+            premio_valor: e.premio.tipo === 'producto' ? Number(e.premio.valor) || 0 : null,
+            telefono: e.tarjeta.telefono,
+            correo: e.tarjeta.correo || '',
+            enlace: enlaceTarjeta(e.tarjeta),
+            era_cliente: e.previas > 0,
+            frecuencia: e.frecuencia,
+            referido_por: e.tarjeta.referido_por || null
+        };
+    };
 
     // ---------------------------------------------------------------
     //  Correos
@@ -398,15 +490,20 @@ module.exports = function iniciarFidelizacion(h) {
     const pieAvisos = (t) => `Recibes este aviso porque lo pediste al inscribir tu tarjeta.<br>
         <a href="${enlaceTarjeta(t)}?avisos=no" style="color:#6b6b6b;">Dejar de recibir avisos</a>`;
 
-    function correoBienvenida(t, cfg, premios) {
+    // El correo con la tarjeta (al inscribirse o cuando se la reenvían)
+    async function correoBienvenida(tarjetaId) {
+        const { cfg, estados } = await calcular();
+        const e = estados.get(tarjetaId);
+        if (!e) return null;
+        const t = e.tarjeta;
         const nombre = escaparHtmlCorreo(String(t.nombre).split(' ')[0]);
-        const premio = premios.unico ? describirPremio(premios.unico) : 'Lo elige tu barbero (míralo en tu tarjeta)';
+        const conQuien = e.barbero ? `con ${escaparHtmlCorreo(e.barbero)}` : 'que te hagas en el local';
         return plantillaCorreo({
             titulo: 'Tu tarjeta K-OS',
             saludo: `${nombre}, ya tienes tu tarjeta de sellos`,
-            cuerpo: parrafo(`${escaparHtmlCorreo(textoPrograma(cfg, premios))}. Cada corte que te hagas en el local suma un sello solo, no tienes que hacer nada.`) +
+            cuerpo: parrafo(`${escaparHtmlCorreo(textoPrograma(cfg, e.premio, e.barbero))}. Cada corte ${conQuien} suma un sello solo, no tienes que hacer nada.`) +
                 filaCorreo('Tu código', escaparHtmlCorreo(t.codigo)) +
-                filaCorreo('Premio', escaparHtmlCorreo(premio)) +
+                filaCorreo('Premio', escaparHtmlCorreo(describirPremio(e.premio))) +
                 parrafo(`<br>Guarda tu tarjeta en la pantalla de inicio del celular para tenerla siempre a mano. Si invitas a un amigo que nunca ha venido, ganas un sello cuando él haga su primer corte.`),
             boton: { url: enlaceTarjeta(t), texto: 'VER MI TARJETA' },
             pie: 'Guarda este correo: el botón siempre abre tu tarjeta.'
@@ -420,7 +517,7 @@ module.exports = function iniciarFidelizacion(h) {
     // Recordatorios: a lo más uno por cliente cada vez que se revisan, y nunca
     // el mismo dos veces (quedan anotados en fid_avisos).
     async function avisosPendientes() {
-        const { cfg, premios, estados, colaDeCliente } = await calcular();
+        const { cfg, estados, colaDeCliente } = await calcular();
         const enviados = new Set((await todas(fdb, `SELECT tarjeta_id, clave FROM fid_avisos`)).map(a => a.tarjeta_id + '|' + a.clave));
 
         // Quien ya tiene una hora tomada no necesita que le recordemos volver
@@ -432,37 +529,29 @@ module.exports = function iniciarFidelizacion(h) {
                 .forEach(c => conHora.add(colaDeCliente.get(c.client_id)));
         }
         const fuerte = (t) => `<strong style="color:#ffffff;">${escaparHtmlCorreo(t)}</strong>`;
-        const premioDe = (a) => a.barber_id ? describirPremio(premios.de(a.barber_id))
-            : (premios.unico ? describirPremio(premios.unico) : null);
 
         const lista = [];
         estados.forEach(e => {
             const t = e.tarjeta;
             if (!t.correo || !t.acepta_avisos) return;
             const nombre = escaparHtmlCorreo(String(t.nombre).split(' ')[0]);
-            const conPremio = e.ambitos.find(a => a.disponibles > 0);
-            const casi = e.ambitos.find(a => a.faltan === 1 && a.sellos > 0);
+            const premio = describirPremio(e.premio);
+            const conQuien = e.barbero ? ` con ${escaparHtmlCorreo(e.barbero)}` : '';
             const dias = e.ultima_visita ? diasDesde(e.ultima_visita) : 0;
             let aviso = null;
-            if (conPremio) {
-                const premio = premioDe(conPremio);
-                const conQuien = conPremio.barbero ? ` con ${escaparHtmlCorreo(conPremio.barbero)}` : '';
-                aviso = { tipo: 'beneficio', clave: `beneficio-${conPremio.barber_id || 0}-${conPremio.canjes}`,
-                    asunto: premio ? `Tu premio te espera: ${premio} · ${CONFIG.NOMBRE_LOCAL}` : `Completaste tu tarjeta · ${CONFIG.NOMBRE_LOCAL}`,
+            // Las claves no cambian con el tipo de tarjeta: así nunca llega el mismo aviso dos veces
+            if (e.disponibles > 0) {
+                aviso = { tipo: 'beneficio', clave: `beneficio-0-${e.canjes.length}`,
+                    asunto: `Tu premio te espera: ${premio} · ${CONFIG.NOMBRE_LOCAL}`,
                     saludo: `${nombre}, completaste tu tarjeta`,
-                    cuerpo: parrafo(`Juntaste tus ${cfg.meta} sellos${conQuien}. ` + (premio
-                        ? `En tu próximo corte te espera: ${fuerte(premio)}.`
-                        : `Tu premio lo elige el barbero que te atienda: míralo en tu tarjeta.`) +
+                    cuerpo: parrafo(`Juntaste tus ${cfg.meta} sellos${conQuien}. En tu próximo corte${conQuien} te espera: ${fuerte(premio)}.` +
                         ` Reserva tu hora y muéstrale tu tarjeta a tu barbero.`) };
-            } else if (casi) {
-                const premio = premioDe(casi);
-                aviso = { tipo: 'falta_uno', clave: `falta1-${casi.barber_id || 0}-${casi.canjes}`,
+            } else if (e.faltan === 1) {
+                aviso = { tipo: 'falta_uno', clave: `falta1-0-${e.canjes.length}`,
                     asunto: `Te falta 1 sello · ${CONFIG.NOMBRE_LOCAL}`,
                     saludo: `${nombre}, te falta un solo sello`,
-                    cuerpo: parrafo(`Con tu próximo corte${casi.barbero ? ` con ${escaparHtmlCorreo(casi.barbero)}` : ''} completas la tarjeta` +
-                        (premio ? `, y en el siguiente te espera: ${fuerte(premio)}.` : ', y el siguiente tiene premio.')) };
+                    cuerpo: parrafo(`Con tu próximo corte${conQuien} completas la tarjeta, y en el siguiente te espera: ${fuerte(premio)}.`) };
             } else if (e.ultima_visita && dias >= 7 && dias >= diasParaRecordar(e, cfg) && !conHora.has(t.cola)) {
-                const llevas = e.principal.barbero ? ` con ${escaparHtmlCorreo(e.principal.barbero)}` : '';
                 aviso = { tipo: 'vuelve', clave: `vuelve-${e.ultima_visita}`,
                     asunto: `${String(t.nombre).split(' ')[0]}, ¿y ese pelo? · ${CONFIG.NOMBRE_LOCAL}`,
                     saludo: `${nombre}, tu pelo nos mandó saludos`,
@@ -470,7 +559,7 @@ module.exports = function iniciarFidelizacion(h) {
                         ? `Sueles venir cada ${e.frecuencia} días y ya van ${dias}.`
                         : `Ya van ${dias} días desde tu último corte.`) +
                         ` No te estamos vigilando... bueno, solo un poquito.`) +
-                        parrafo(`Llevas ${fuerte(`${e.principal.progreso} de ${cfg.meta}`)} sellos${llevas}. Reserva tu hora y sigue sumando.`),
+                        parrafo(`Llevas ${fuerte(`${e.progreso} de ${cfg.meta}`)} sellos${conQuien}. Reserva tu hora y sigue sumando.`),
                     boton: { url: `${CONFIG.URL_PUBLICA}/agenda`, texto: 'RESERVAR MI HORA' } };
             }
             if (!aviso || enviados.has(t.id + '|' + aviso.clave)) return;
@@ -542,12 +631,21 @@ module.exports = function iniciarFidelizacion(h) {
     // ---------------------------------------------------------------
     const PUB = '/api/public/fidelizacion';
 
+    // El barbero del QR personal, si existe y está activo
+    const barberoDelQr = (premios, valor) => {
+        const id = Number(String(valor || '').replace(/\D/g, '')) || 0;
+        return id && premios.activos.has(id) ? id : null;
+    };
+
+    // Lo que dice la página de inscripción. Con ?barbero=ID (su QR) muestra la tarjeta con él.
     app.get(PUB + '/programa', ruta(async (req, res) => {
         const cfg = await leerConfig();
         const premios = await leerPremios(cfg);
-        res.json({ success: true, activo: cfg.activo, meta: cfg.meta, modo: cfg.modo, programa: textoPrograma(cfg, premios),
-            premio_unico: premios.unico ? describirPremio(premios.unico) : null,
-            premios: premios.lista.map(p => ({ barbero: p.barbero, premio: p.descripcion })), local: CONFIG.NOMBRE_LOCAL });
+        const barberId = barberoDelQr(premios, req.query.barbero);
+        const barbero = barberId ? premios.nombres.get(barberId) : null;
+        const premio = barberId ? premios.de(barberId) : premios.defecto;
+        res.json({ success: true, activo: cfg.activo, meta: cfg.meta, barbero, programa: textoPrograma(cfg, premio, barbero),
+            premio: describirPremio(premio), evoluciona: cfg.evoluciona, local: CONFIG.NOMBRE_LOCAL });
     }));
 
     async function codigoNuevo(nombre) {
@@ -581,7 +679,7 @@ module.exports = function iniciarFidelizacion(h) {
         if (existe) {
             let reenviada = false;
             if (existe.correo && !frenado('reenvio:' + existe.id, 1, 10 * 60 * 1000)) {
-                reenviada = await mandarCorreo(existe.correo, `Tu tarjeta K-OS`, correoBienvenida(existe, cfg, await leerPremios(cfg)));
+                reenviada = await mandarCorreo(existe.correo, `Tu tarjeta K-OS`, await correoBienvenida(existe.id));
             }
             return res.status(409).json({ success: false, existe: true, reenviada, correo: ocultarCorreo(existe.correo),
                 error: existe.correo
@@ -596,14 +694,23 @@ module.exports = function iniciarFidelizacion(h) {
             if (quien) referidoPor = quien.id;
         }
 
+        // El tipo lo decide el QR que escaneó: el de un barbero hace la tarjeta con él.
+        // Un invitado siempre parte con tarjeta de la barbería (para no amarrarlo a
+        // un barbero que quizás no le acomoda).
+        const creada = hoy();
+        const barberId = referidoPor ? null : barberoDelQr(await leerPremios(cfg), b.barbero);
+        const periodo = barberId ? { desde: creada, regla: 'barbero', barber_id: barberId, por: 'qr' }
+            : { desde: creada, regla: 'auto', por: referidoPor ? 'referido' : 'inscripcion' };
+
         const t = { token: nuevoToken(), codigo: await codigoNuevo(nombre), nombre, telefono, cola,
             correo: correo || null, acepta_avisos: (b.acepta_avisos && correo) ? 1 : 0, referido_por: referidoPor,
-            creada: hoy(), creada_en: Date.now() };
-        await ejecutar(fdb, `INSERT INTO fid_tarjetas (token, codigo, nombre, telefono, cola, correo, acepta_avisos, referido_por, creada, creada_en)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [t.token, t.codigo, t.nombre, t.telefono, t.cola, t.correo, t.acepta_avisos, t.referido_por, t.creada, t.creada_en]);
-        if (t.correo) mandarCorreo(t.correo, `Tu tarjeta K-OS`, correoBienvenida(t, cfg, await leerPremios(cfg)));
-        res.json({ success: true, token: t.token, enlace: enlaceTarjeta(t), referido: !!referidoPor });
+            creada, creada_en: Date.now(), periodos: JSON.stringify([periodo]) };
+        const r = await ejecutar(fdb, `INSERT INTO fid_tarjetas (token, codigo, nombre, telefono, cola, correo, acepta_avisos, referido_por, creada, creada_en, periodos)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [t.token, t.codigo, t.nombre, t.telefono, t.cola, t.correo, t.acepta_avisos, t.referido_por, t.creada, t.creada_en, t.periodos]);
+        if (t.correo) correoBienvenida(r.lastID).then(html => html && mandarCorreo(t.correo, `Tu tarjeta K-OS`, html))
+            .catch(e => console.error('⚠️  Tarjeta: correo de bienvenida:', e && e.message));
+        res.json({ success: true, token: t.token, enlace: enlaceTarjeta(t), referido: !!referidoPor, con_barbero: !!barberId });
     }));
 
     async function tarjetaPorToken(token) {
@@ -614,8 +721,8 @@ module.exports = function iniciarFidelizacion(h) {
     app.get(PUB + '/tarjeta/:token', ruta(async (req, res) => {
         const t = await tarjetaPorToken(req.params.token);
         if (!t) return res.status(404).json({ success: false, error: 'No encontramos esta tarjeta.' });
-        const { cfg, premios, estados } = await calcular();
-        res.json({ success: true, tarjeta: vistaCliente(estados.get(t.id), cfg, premios) });
+        const { cfg, estados } = await calcular();
+        res.json({ success: true, tarjeta: vistaCliente(estados.get(t.id), cfg) });
     }));
 
     app.post(PUB + '/tarjeta/:token/avisos', ruta(async (req, res) => {
@@ -672,18 +779,18 @@ module.exports = function iniciarFidelizacion(h) {
             .filter(c => esAdmin(req) || String(c.barber_id) === String(req.user.barber_id));
 
         // Solo se ofrecen las citas donde de verdad se puede usar: el corte que completa
-        // la tarjeta no sirve (el premio es para el siguiente) y, si cada barbero lleva
-        // su cuenta, tiene que ser con el barbero con quien completó.
+        // la tarjeta no sirve (el premio es para el siguiente) y, si la tarjeta es de
+        // un barbero, tiene que ser un corte con él.
         const validas = [];
         for (const c of candidatas) {
             const sin = (await calcular({ excluirCita: c.id })).estados.get(id);
-            const amb = sin && ambitoDeCita(sin, cfg, c.barber_id);
-            if (!amb || amb.disponibles < 1) continue;
-            const premio = premios.de(c.barber_id);
+            const motivo = sin && motivoSinPremio(sin, c);
+            if (!sin || motivo) continue;
             const precio = Math.round(Number(c.monto) || 0);
             validas.push({ id: c.id, fecha: c.date, hora: c.time, estado: c.status,
-                barbero: premios.nombres.get(c.barber_id) || '', precio, premio: describirPremio(premio),
-                tipo: premio.tipo, ...montosPremio(premio, precio) });
+                barbero: premios.nombres.get(c.barber_id) || '', precio, premio: describirPremio(sin.premio),
+                tipo: sin.premio.tipo, paga: sin.paga, pagador: sin.paga === 'local' ? 'el local' : sin.barbero,
+                ...montosPremio(sin.premio, precio) });
         }
 
         const v = vistaEquipo(e, cfg, premios);
@@ -696,8 +803,43 @@ module.exports = function iniciarFidelizacion(h) {
         res.json({ success: true, tarjeta: v, referido_por_nombre: referidoPor, recordatorio_desde: proximo,
             visitas: e.visitas.slice(-30).reverse().map(c => ({ fecha: c.date, barbero: premios.nombres.get(c.barber_id) || '' })),
             canjes: e.canjes.slice().reverse().map(c => ({ id: c.id, fecha: c.fecha, barbero: c.barbero, monto: c.monto, tipo: c.tipo,
-                premio: describirPremio(c) })),
-            referidos: e.referidos.lista, citas_para_beneficio: validas });
+                premio: describirPremio(c), paga: c.paga === 'local' ? 'local' : 'barbero' })),
+            referidos: e.referidos.lista, citas_para_beneficio: validas,
+            // Para que el admin pueda cambiar el tipo de tarjeta
+            barberos: esAdmin(req) ? premios.lista.map(b => ({ barber_id: b.barber_id, barbero: b.barbero })) : undefined });
+    }));
+
+    // Por qué no se puede usar el premio en una cita (calculado sin contar esa cita); null si se puede
+    function motivoSinPremio(e, cita) {
+        if (e.disponibles < 1) return `Todavía no completa la tarjeta (le faltan ${e.faltan} sello${e.faltan === 1 ? '' : 's'}).`;
+        if (e.barber_id && Number(cita.barber_id) !== e.barber_id) {
+            return `Su tarjeta es con ${e.barbero}: el premio se usa en un corte con ${e.barbero}.`;
+        }
+        return null;
+    }
+
+    // Cambiar el tipo de una tarjeta (solo el admin). Vale desde hoy: los cortes
+    // de antes se siguen contando con la regla que tenían.
+    app.put(API + '/tarjetas/:id/tipo', soloAdmin(async (req, res) => {
+        const t = await una(fdb, `SELECT * FROM fid_tarjetas WHERE id = ?`, [Number(req.params.id)]);
+        if (!t) return res.status(404).json({ success: false, error: 'Esa tarjeta ya no existe.' });
+        const b = req.body || {};
+        const regla = REGLAS.includes(b.tipo) ? b.tipo : null;
+        if (!regla) return res.status(400).json({ success: false, error: 'Elige el tipo de tarjeta.' });
+        const nuevo = { desde: hoy(), regla, por: 'admin', quien: req.user.username || '' };
+        if (regla === 'barbero') {
+            const premios = await leerPremios(await leerConfig());
+            const barberId = barberoDelQr(premios, b.barber_id);
+            if (!barberId) return res.status(400).json({ success: false, error: 'Elige un barbero activo.' });
+            nuevo.barber_id = barberId;
+        }
+        // Lo de antes de hoy queda igual; un cambio hecho hoy reemplaza al de hoy
+        const periodos = leerPeriodos(t).filter(p => p.desde < nuevo.desde);
+        if (!periodos.length) nuevo.desde = t.creada < nuevo.desde ? t.creada : nuevo.desde;
+        periodos.push(nuevo);
+        await ejecutar(fdb, `UPDATE fid_tarjetas SET periodos = ? WHERE id = ?`, [JSON.stringify(periodos), t.id]);
+        const { cfg, premios, estados } = await calcular();
+        res.json({ success: true, tarjeta: vistaEquipo(estados.get(t.id), cfg, premios) });
     }));
 
     app.post(API + '/canjear', equipo(async (req, res) => {
@@ -724,20 +866,20 @@ module.exports = function iniciarFidelizacion(h) {
         // completar la tarjeta, no para el que la completa.
         const { cfg, premios, estados } = await calcular({ excluirCita: citaId });
         const e = estados.get(t.id);
-        const amb = e && ambitoDeCita(e, cfg, cita.barber_id);
-        if (!amb || amb.disponibles < 1) {
-            const quien = cfg.modo === 'barbero' ? ` con ${premios.nombres.get(cita.barber_id) || 'este barbero'}` : '';
-            return res.status(400).json({ success: false, error: `Todavía no completa la tarjeta${quien} (le faltan ${amb ? amb.faltan : cfg.meta} sellos).` });
-        }
-        const premio = premios.de(cita.barber_id);
+        const motivo = e ? motivoSinPremio(e, cita) : 'Esa tarjeta ya no existe.';
+        if (motivo) return res.status(400).json({ success: false, error: motivo });
+        // Tarjeta de la barbería: premio del local, lo paga el local.
+        // Tarjeta de un barbero: su premio, lo paga él.
+        const premio = e.premio;
         const precio = Math.round(Number(cita.monto) || 0);
         const { monto, cobrar } = montosPremio(premio, precio);
-        await ejecutar(fdb, `INSERT INTO fid_canjes (tarjeta_id, cita_id, fecha, barber_id, barbero, tipo, porcentaje, texto, precio, monto, sellos_usados, creado_por, creado_en)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        await ejecutar(fdb, `INSERT INTO fid_canjes (tarjeta_id, cita_id, fecha, barber_id, barbero, tipo, porcentaje, texto, precio, monto, sellos_usados, creado_por, creado_en, paga)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [t.id, citaId, cita.date, cita.barber_id, premios.nombres.get(cita.barber_id) || '', premio.tipo,
              premio.tipo === 'descuento' ? premio.porcentaje : null, premio.tipo === 'producto' ? premio.texto : null,
-             precio, monto, cfg.meta, req.user.username || '', Date.now()]);
-        res.json({ success: true, precio, monto, cobrar, premio: describirPremio(premio) });
+             precio, monto, cfg.meta, req.user.username || '', Date.now(), e.paga]);
+        res.json({ success: true, precio, monto, cobrar, premio: describirPremio(premio), paga: e.paga,
+            pagador: e.paga === 'local' ? 'el local' : e.barbero });
     }));
 
     app.delete(API + '/canjes/:id', soloAdmin(async (req, res) => {
@@ -758,27 +900,28 @@ module.exports = function iniciarFidelizacion(h) {
         const t = await una(fdb, `SELECT * FROM fid_tarjetas WHERE id = ?`, [Number(req.params.id)]);
         if (!t) return res.status(404).json({ success: false, error: 'Esa tarjeta ya no existe.' });
         if (!t.correo) return res.status(400).json({ success: false, error: 'Este cliente no dejó correo.' });
-        const cfg = await leerConfig();
-        const ok = await mandarCorreo(t.correo, `Tu tarjeta K-OS`, correoBienvenida(t, cfg, await leerPremios(cfg)));
+        const ok = await mandarCorreo(t.correo, `Tu tarjeta K-OS`, await correoBienvenida(t.id));
         res.json({ success: ok, error: ok ? undefined : 'No se pudo enviar el correo.' });
     }));
 
-    // Beneficios entregados en un mes: cuánto suma cada barbero (lo paga él)
+    // Premios entregados en un mes: cuánto paga cada barbero y cuánto el local.
+    // (Los canjes de antes de existir "paga" los pagaba el barbero.)
     app.get(API + '/canjes', equipo(async (req, res) => {
         const mes = /^\d{4}-\d{2}$/.test(String(req.query.mes || '')) ? req.query.mes : hoy().slice(0, 7);
         let canjes = await todas(fdb, `SELECT c.*, t.nombre FROM fid_canjes c LEFT JOIN fid_tarjetas t ON t.id = c.tarjeta_id
             WHERE substr(c.fecha, 1, 7) = ? ORDER BY c.fecha DESC, c.id DESC`, [mes]);
         if (!esAdmin(req)) canjes = canjes.filter(c => String(c.barber_id) === String(req.user.barber_id));
+        const paga = (c) => c.paga === 'local' ? 'local' : 'barbero';
         const porBarbero = {};
         canjes.forEach(c => {
-            const k = c.barbero || 'Sin barbero';
-            porBarbero[k] = porBarbero[k] || { barbero: k, cantidad: 0, monto: 0 };
+            const k = paga(c) === 'local' ? 'El local' : (c.barbero || 'Sin barbero');
+            porBarbero[k] = porBarbero[k] || { barbero: k, paga: paga(c), cantidad: 0, monto: 0 };
             porBarbero[k].cantidad++;
             porBarbero[k].monto += Number(c.monto) || 0;
         });
         res.json({ success: true, mes, canjes: canjes.map(c => ({ id: c.id, fecha: c.fecha, cliente: c.nombre || '(tarjeta borrada)',
-            barbero: c.barbero, tipo: c.tipo, porcentaje: c.porcentaje, premio: describirPremio(c), precio: c.precio, monto: c.monto })),
-            por_barbero: Object.values(porBarbero).sort((a, b) => b.monto - a.monto) });
+            barbero: c.barbero, tipo: c.tipo, porcentaje: c.porcentaje, premio: describirPremio(c), precio: c.precio, monto: c.monto, paga: paga(c) })),
+            por_barbero: Object.values(porBarbero).sort((a, b) => (a.paga === 'local') - (b.paga === 'local') || b.monto - a.monto) });
     }));
 
     // Los números que importan, según la guía: vuelta a 30 días, activos a 90 y canjes
@@ -793,11 +936,12 @@ module.exports = function iniciarFidelizacion(h) {
         const ganados = canjes.length + lista.reduce((s, e) => s + e.disponibles, 0);
         const mes = hoy().slice(0, 7);
 
-        res.json({ success: true, config: cfg, programa: textoPrograma(cfg, premios), correos_activos: !!CORREOS_ACTIVOS,
+        res.json({ success: true, config: cfg, programa: textoPrograma(cfg, premios.defecto), correos_activos: !!CORREOS_ACTIVOS,
             premios: premios.lista,
             enlace_inscripcion: `${CONFIG.URL_PUBLICA}${RUTA}`,
             numeros: {
                 inscritos: lista.length,
+                con_barbero: lista.filter(e => e.barber_id).length,
                 inscritos_mes: lista.filter(e => e.tarjeta.creada.slice(0, 7) === mes).length,
                 nuevos: lista.filter(e => e.previas === 0).length,
                 con_correo: lista.filter(e => e.tarjeta.correo).length,
@@ -820,16 +964,28 @@ module.exports = function iniciarFidelizacion(h) {
 
     app.put(API + '/config', soloAdmin(async (req, res) => {
         const b = req.body || {};
+        // El premio del local: si es un producto, hay que saber qué es y cuánto vale (lo paga el local)
+        let tipo = null, texto = null, valor = null;
+        if (b.tipo !== undefined) {
+            tipo = ['gratis', 'descuento', 'producto'].includes(b.tipo) ? b.tipo : 'gratis';
+            if (tipo === 'producto') {
+                texto = textoProducto(b.texto);
+                valor = valorProducto(b.valor);
+                if (texto.length < 3) return res.status(400).json({ success: false, error: 'Escribe qué regala el local (ej: Cera para el pelo).' });
+                if (!(valor > 0 && valor <= 1000000)) return res.status(400).json({ success: false, error: 'Escribe cuánto vale lo que regala el local.' });
+            }
+        }
         if (b.meta !== undefined) await guardarConfig('meta', entre(b.meta, 2, 20, 5));
-        if (b.tipo !== undefined) await guardarConfig('tipo', b.tipo === 'descuento' ? 'descuento' : 'gratis');
+        if (tipo) await guardarConfig('tipo', tipo);
+        if (tipo === 'producto') { await guardarConfig('texto', texto); await guardarConfig('valor', valor); }
         if (b.porcentaje !== undefined) await guardarConfig('porcentaje', entre(b.porcentaje, 5, 100, 50));
+        if (b.evoluciona !== undefined) await guardarConfig('evoluciona', entre(b.evoluciona, 2, 20, 3));
         if (b.activo !== undefined) await guardarConfig('activo', b.activo ? '1' : '0');
         if (b.avisos !== undefined) await guardarConfig('avisos', b.avisos ? '1' : '0');
         if (b.dias_vuelve !== undefined) await guardarConfig('dias_vuelve', entre(b.dias_vuelve, 7, 120, 30));
         if (b.margen !== undefined) await guardarConfig('margen', entre(b.margen, 1, 15, 3));
-        if (b.modo !== undefined) await guardarConfig('modo', b.modo === 'barbero' ? 'barbero' : 'local');
         const cfg = await leerConfig();
-        res.json({ success: true, config: cfg, programa: textoPrograma(cfg, await leerPremios(cfg)) });
+        res.json({ success: true, config: cfg, programa: textoPrograma(cfg, (await leerPremios(cfg)).defecto) });
     }));
 
     // Ver qué recordatorios saldrían hoy y, si se pide, mandarlos ya
@@ -850,7 +1006,7 @@ module.exports = function iniciarFidelizacion(h) {
     app.get(API + '/premios', equipo(async (req, res) => {
         const cfg = await leerConfig();
         const premios = await leerPremios(cfg);
-        res.json({ success: true, modo: cfg.modo, meta: cfg.meta, defecto: { ...premios.defecto, descripcion: describirPremio(premios.defecto) },
+        res.json({ success: true, meta: cfg.meta, evoluciona: cfg.evoluciona, defecto: { ...premios.defecto, descripcion: describirPremio(premios.defecto) },
             mi_barber_id: req.user.barber_id || null, premios: premios.lista });
     }));
 
@@ -869,8 +1025,8 @@ module.exports = function iniciarFidelizacion(h) {
             if (!(porcentaje >= 5 && porcentaje <= 100)) return res.status(400).json({ success: false, error: 'El descuento tiene que ser entre 5% y 100%.' });
         }
         if (tipo === 'producto') {
-            texto = String(b.texto || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
-            valor = Math.round(Number(String(b.valor === undefined ? '' : b.valor).replace(/\D/g, '')));
+            texto = textoProducto(b.texto);
+            valor = valorProducto(b.valor);
             if (texto.length < 3) return res.status(400).json({ success: false, error: 'Escribe qué regalas (ej: Cera para el pelo).' });
             if (!(valor > 0 && valor <= 1000000)) return res.status(400).json({ success: false, error: 'Escribe cuánto vale lo que regalas: es lo que se anota a tu nombre.' });
         }
