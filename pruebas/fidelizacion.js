@@ -401,7 +401,65 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     ver('el correo es juguetón y sabe su frecuencia', aMarta && /y ese pelo/.test(aMarta.subject) && aMarta.html.includes('Sueles venir cada 14 días y ya van 17')
         && aMarta.html.includes('RESERVAR MI HORA'), aMarta && aMarta.subject);
 
-    console.log('\n=== 13. SEGURIDAD Y LIMPIEZA ===');
+    console.log('\n=== 13. FALTAS Y LISTA NEGRA ===');
+    const falta = async (clientId, fecha, barbero = b1.id) => {
+        const c = await cita(clientId, fecha, 'confirmada', barbero);
+        await admin('PATCH', `/api/appointments/${c.id}/status`, { status: 'no asistio' });
+    };
+    // Bruno: un corte, falta (pierde el sello), falta sin sellos (solo el strike), y vuelve a sumar
+    const bruno = (await publico('POST', '/api/public/fidelizacion/inscribir', { nombre: 'Bruno', telefono: '961616161' })).d;
+    await sql(f, `UPDATE fid_tarjetas SET creada = ? WHERE token = ?`, [dia(-30), bruno.token]);
+    const cliBruno = (await admin('POST', '/api/clients', { name: 'Bruno', phone: '961616161', email: '' })).d;
+    await cita(cliBruno.id, dia(-20), 'atendida');
+    await falta(cliBruno.id, dia(-18));
+    let tb = (await tarjetaDe(bruno.token)).tarjeta;
+    ver('faltar a una cita descuenta 1 sello', tb.sellos === 0 && tb.faltas === 1 && tb.faltas_descontadas === 1, JSON.stringify(tb));
+    await falta(cliBruno.id, dia(-16));
+    tb = (await tarjetaDe(bruno.token)).tarjeta;
+    ver('sin sellos, la falta no deja la tarjeta en negativo (solo cuenta el strike)', tb.sellos === 0 && tb.faltas === 2 && tb.faltas_descontadas === 1, JSON.stringify(tb));
+    await cita(cliBruno.id, dia(-14), 'atendida');
+    tb = (await tarjetaDe(bruno.token)).tarjeta;
+    ver('el corte siguiente vuelve a sumar desde 1 (la falta antigua no se cobra después)', tb.sellos === 1, JSON.stringify(tb));
+    const strikesBruno = (await admin('GET', '/api/clients')).d.find(c => c.id === cliBruno.id).no_show_count;
+    ver('y en la agenda lleva sus 2 strikes', strikesBruno === 2, String(strikesBruno));
+
+    // Diego: completa la tarjeta y falta: pierde el premio listo
+    const diego = (await publico('POST', '/api/public/fidelizacion/inscribir', { nombre: 'Diego', telefono: '962626262', correo: 'diego.soto@gmail.com' })).d;
+    await sql(f, `UPDATE fid_tarjetas SET creada = ? WHERE token = ?`, [dia(-40), diego.token]);
+    const cliDiego = (await admin('POST', '/api/clients', { name: 'Diego', phone: '962626262', email: 'diego.soto@gmail.com' })).d;
+    for (const d of [-35, -30, -25, -20, -15]) await cita(cliDiego.id, dia(d), 'atendida', b3.id);
+    let td = (await tarjetaDe(diego.token)).tarjeta;
+    ver('Diego completa su tarjeta', td.disponibles === 1, JSON.stringify(td));
+    await falta(cliDiego.id, dia(-10), b3.id);
+    td = (await tarjetaDe(diego.token)).tarjeta;
+    ver('si falta con el premio listo, baja a 4 de 5 y pierde el premio hasta su próximo corte', td.disponibles === 0 && td.sellos === 4, JSON.stringify(td));
+
+    // Con la 3ª falta cae en la lista negra de la agenda: la tarjeta se anula
+    await falta(cliDiego.id, dia(-8), b3.id);
+    await falta(cliDiego.id, dia(-6), b3.id);
+    const anulada = await publico('GET', '/api/public/fidelizacion/tarjeta/' + diego.token);
+    ver('al caer en lista negra, su tarjeta queda anulada', anulada.status === 410 && anulada.d.anulada, JSON.stringify(anulada.d));
+    const idDiego = (await admin('GET', '/api/fidelizacion/buscar?q=diego')).d.tarjetas[0];
+    ver('en el panel aparece anulada, sin sellos ni premio', idDiego.anulada && idDiego.sellos === 0 && idDiego.disponibles === 0 && idDiego.bloqueo.anulada, JSON.stringify(idDiego));
+    const otraVezDiego = await publico('POST', '/api/public/fidelizacion/inscribir', { nombre: 'Diego S', telefono: '+56962626262' });
+    ver('no puede sacar otra tarjeta con su teléfono', otraVezDiego.status === 403 && otraVezDiego.d.bloqueada, JSON.stringify(otraVezDiego.d));
+    const conSuCorreo = await publico('POST', '/api/public/fidelizacion/inscribir', { nombre: 'Diego S', telefono: '963636363', correo: 'diegosoto+1@gmail.com' });
+    ver('ni con otro teléfono y su mismo correo (aunque lo disfrace)', conSuCorreo.status === 403, JSON.stringify(conSuCorreo.d));
+    await admin('PATCH', `/api/clients/${cliDiego.id}/toggle-block`);
+    ver('aunque lo desbloqueen en la agenda, la tarjeta sigue anulada', (await publico('GET', '/api/public/fidelizacion/tarjeta/' + diego.token)).status === 410);
+    ver('un barbero no puede volver a permitirla', (await kevin('PUT', `/api/fidelizacion/tarjetas/${idDiego.id}/permitir`, { permitir: true })).status === 403);
+    const permitida = (await admin('PUT', `/api/fidelizacion/tarjetas/${idDiego.id}/permitir`, { permitir: true })).d;
+    ver('el admin la vuelve a permitir y parte de cero', permitida.success && !permitida.tarjeta.anulada && permitida.tarjeta.sellos === 0
+        && permitida.tarjeta.faltas === 0, JSON.stringify(permitida.tarjeta));
+    await cita(cliDiego.id, dia(1), 'atendida', b3.id);
+    td = (await tarjetaDe(diego.token)).tarjeta;
+    ver('y sus cortes nuevos vuelven a sumar', td && td.sellos === 1, JSON.stringify(td));
+    await admin('PATCH', `/api/clients/${cliDiego.id}/toggle-block`, { motivo: 'Otra vez' });
+    ver('si lo vuelven a bloquear en la agenda, la tarjeta se anula de nuevo', (await publico('GET', '/api/public/fidelizacion/tarjeta/' + diego.token)).status === 410);
+    const avisosDiego = (await admin('POST', '/api/fidelizacion/avisos', {})).d.pendientes.filter(p => p.nombre === 'Diego');
+    ver('una tarjeta anulada no recibe recordatorios', avisosDiego.length === 0);
+
+    console.log('\n=== 14. SEGURIDAD Y LIMPIEZA ===');
     ver('sin sesión no se ve la lista de clientes', (await publico('GET', '/api/fidelizacion/buscar')).status === 401);
     ver('un barbero no puede borrar tarjetas', (await kevin('DELETE', '/api/fidelizacion/tarjetas/' + idCarlos)).status === 403);
     await admin('PUT', '/api/fidelizacion/config', { activo: false });
@@ -417,7 +475,7 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     const tablas = (await sql(agenda, `SELECT name FROM sqlite_master WHERE type = 'table'`)).map(t => t.name);
     ver('la base de la agenda no tiene tablas de la tarjeta', !tablas.some(t => t.startsWith('fid_')), tablas.join(','));
     const tablasFid = (await sql(f, `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'fid_%'`)).map(t => t.name);
-    ver('la tarjeta tiene su propia base', tablasFid.length === 5, tablasFid.join(','));
+    ver('la tarjeta tiene su propia base', tablasFid.length === 6, tablasFid.join(','));
     agenda.close(); f.close();
 
     console.log(`\n  ${mal === 0 ? 'TODO CORRECTO' : 'HAY FALLAS'}  (${ok} bien, ${mal} mal)`);

@@ -42,6 +42,12 @@
 //     paga cada barbero y cuánto el local.
 //   - El recordatorio "ya toca corte" aprende cada cuánto viene cada cliente
 //     (la mediana de sus últimos cortes) y avisa unos días después de esa fecha.
+//   - Faltar a una cita (marcada "no asistió" en la agenda) descuenta 1 sello,
+//     aunque tenga el premio listo. Sin sellos, solo queda el strike de la agenda.
+//   - Si el cliente cae en la lista negra de la agenda (por su teléfono o correo),
+//     su tarjeta queda ANULADA y no puede sacar otra, aunque después lo
+//     desbloqueen en la agenda. Solo el admin puede volver a permitírsela (desde
+//     la ficha), y entonces parte de cero.
 // =====================================================================
 
 const path = require('path');
@@ -52,6 +58,8 @@ const sqlite3 = require('sqlite3');
 module.exports = function iniciarFidelizacion(h) {
     const { app, db, CONFIG, SQL_MONTO, telefonoChile, nombrePropio, correoLimpio, fechaLocal,
         plantillaCorreo, filaCorreo, escaparHtmlCorreo, resend, CORREOS_ACTIVOS, CARPETA_PUBLICA } = h;
+    // Correo normalizado igual que la lista negra de la agenda (Gmail sin puntos ni "+algo")
+    const claveCorreo = h.claveCorreo || ((c) => correoLimpio(c));
 
     const RUTA = '/pruebapiloto';
     const CARPETA = path.join(CARPETA_PUBLICA, 'fidelizacion');
@@ -100,6 +108,18 @@ module.exports = function iniciarFidelizacion(h) {
             PRIMARY KEY (tarjeta_id, clave)
         )`);
         await ejecutar(fdb, `CREATE TABLE IF NOT EXISTS fid_config (clave TEXT PRIMARY KEY, valor TEXT)`);
+        // Tarjetas anuladas por la lista negra. Queda por teléfono (cola): así no
+        // se puede sacar otra aunque en la agenda lo desbloqueen. Solo el admin
+        // la vuelve a permitir.
+        await ejecutar(fdb, `CREATE TABLE IF NOT EXISTS fid_bloqueos (
+            cola TEXT PRIMARY KEY,
+            motivo TEXT,
+            desde TEXT,                          -- día en que se anuló
+            permitido INTEGER DEFAULT 0,         -- 1 = el admin la volvió a permitir
+            permitido_desde TEXT,                -- desde ese día cuenta de cero
+            permitido_en INTEGER,
+            actualizado_por TEXT
+        )`);
         // El premio que eligió cada barbero (si no eligió, se usa el del local)
         await ejecutar(fdb, `CREATE TABLE IF NOT EXISTS fid_premios (
             barber_id INTEGER PRIMARY KEY,
@@ -318,6 +338,21 @@ module.exports = function iniciarFidelizacion(h) {
         return { tramos, actual: tramos[tramos.length - 1], reglaEn, cuenta };
     }
 
+    // Teléfonos y correos en la lista negra de la agenda (solo se lee).
+    // Devuelve, para cada dato, desde cuándo está bloqueado (milisegundos).
+    async function listaNegraAgenda() {
+        const tel = new Map(), correo = new Map();
+        const poner = (mapa, k, cuando) => { if (k) mapa.set(k, Math.max(mapa.has(k) ? mapa.get(k) : 0, Number(cuando) || 0)); };
+        const filas = await todas(db, `SELECT tipo, valor, creado_en FROM lista_negra`).catch(() => []);
+        filas.forEach(f => poner(f.tipo === 'telefono' ? tel : correo, f.valor, f.creado_en));
+        const conStrikes = await todas(db, `SELECT phone, email FROM clients WHERE COALESCE(no_show_count, 0) >= ?`,
+            [Number(CONFIG.STRIKES_PARA_BLOQUEO) || 3]).catch(() => []);
+        conStrikes.forEach(c => { poner(tel, colaTelefono(c.phone), 0); poner(correo, claveCorreo(c.email), 0); });
+        // -1 = no está bloqueado
+        const desde = (cola, mail) => Math.max(tel.has(cola) ? tel.get(cola) : -1, mail && correo.has(claveCorreo(mail)) ? correo.get(claveCorreo(mail)) : -1);
+        return { desde };
+    }
+
     // ---------------------------------------------------------------
     //  EL CÁLCULO: sellos, beneficios y referidos de cada tarjeta.
     //  No se guardan los sellos: se cuentan siempre desde las citas atendidas.
@@ -331,6 +366,26 @@ module.exports = function iniciarFidelizacion(h) {
         const tarjetas = await todas(fdb, `SELECT * FROM fid_tarjetas ORDER BY id`);
         const canjes = await todas(fdb, `SELECT * FROM fid_canjes ORDER BY fecha, id`);
 
+        // Tarjetas de clientes en la lista negra: se anulan (y queda anotado aquí,
+        // para que no revivan si en la agenda lo desbloquean). Si el admin la había
+        // vuelto a permitir y lo bloquean OTRA vez después, se anula de nuevo.
+        const negra = await listaNegraAgenda();
+        const bloqueos = new Map((await todas(fdb, `SELECT * FROM fid_bloqueos`)).map(b => [b.cola, b]));
+        for (const t of tarjetas) {
+            const desde = negra.desde(t.cola, t.correo);
+            if (desde < 0) continue;
+            const b = bloqueos.get(t.cola);
+            if (!b) {
+                const nuevo = { cola: t.cola, motivo: 'Lista negra de la agenda', desde: hoy(), permitido: 0 };
+                await ejecutar(fdb, `INSERT OR IGNORE INTO fid_bloqueos (cola, motivo, desde, permitido) VALUES (?, ?, ?, 0)`,
+                    [nuevo.cola, nuevo.motivo, nuevo.desde]);
+                bloqueos.set(t.cola, nuevo);
+            } else if (b.permitido && desde > (Number(b.permitido_en) || 0)) {
+                await ejecutar(fdb, `UPDATE fid_bloqueos SET permitido = 0, desde = ?, motivo = 'Lista negra de la agenda (otra vez)' WHERE cola = ?`, [hoy(), t.cola]);
+                Object.assign(b, { permitido: 0, desde: hoy(), motivo: 'Lista negra de la agenda (otra vez)' });
+            }
+        }
+
         // Clientes de la agenda cuyo teléfono coincide con alguna tarjeta
         const colas = new Set(tarjetas.map(t => t.cola));
         const clientes = await todas(db, `SELECT id, phone FROM clients WHERE phone IS NOT NULL AND TRIM(phone) <> ''`);
@@ -338,15 +393,18 @@ module.exports = function iniciarFidelizacion(h) {
         clientes.forEach(c => { const k = colaTelefono(c.phone); if (colas.has(k)) colaDeCliente.set(c.id, k); });
 
         const ids = [...colaDeCliente.keys()];
-        const citas = ids.length ? await todas(db, `SELECT a.id, a.client_id, a.date, a.time, a.barber_id, a.service_ids
-            FROM appointments a WHERE a.status = 'atendida' AND a.client_id IN (SELECT value FROM json_each(?))`,
+        const citas = ids.length ? await todas(db, `SELECT a.id, a.client_id, a.date, a.time, a.barber_id, a.service_ids, a.status
+            FROM appointments a WHERE a.status IN ('atendida', 'no asistio') AND a.client_id IN (SELECT value FROM json_each(?))`,
             [JSON.stringify(ids)]) : [];
         const fuera = opciones.excluirCita ? Number(opciones.excluirCita) : null;
         const cortesPorCola = new Map();
-        citas.filter(c => esCorte(c.service_ids) && c.id !== fuera).forEach(c => {
+        const faltasPorCola = new Map();
+        citas.filter(c => c.id !== fuera).forEach(c => {
             const k = colaDeCliente.get(c.client_id);
-            if (!cortesPorCola.has(k)) cortesPorCola.set(k, []);
-            cortesPorCola.get(k).push(c);
+            const mapa = c.status === 'no asistio' ? faltasPorCola : (esCorte(c.service_ids) ? cortesPorCola : null);
+            if (!mapa) return;
+            if (!mapa.has(k)) mapa.set(k, []);
+            mapa.get(k).push(c);
         });
 
         const canjeadas = new Set(canjes.map(c => c.cita_id));
@@ -362,7 +420,13 @@ module.exports = function iniciarFidelizacion(h) {
             const cortes = (cortesPorCola.get(t.cola) || []).slice()
                 .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
             const previas = cortes.filter(c => c.date < t.creada).length;
-            const desdeInscripcion = cortes.filter(c => c.date >= t.creada);
+            // Anulada por la lista negra, o vuelta a permitir (entonces cuenta de cero desde ese día)
+            const bloqueo = bloqueos.get(t.cola) || null;
+            const anulada = !!(bloqueo && !bloqueo.permitido);
+            const inicio = bloqueo && bloqueo.permitido && bloqueo.permitido_desde > t.creada ? bloqueo.permitido_desde : t.creada;
+            const desdeInscripcion = cortes.filter(c => c.date >= inicio);
+            const faltas = (faltasPorCola.get(t.cola) || []).filter(c => c.date >= inicio)
+                .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
             const tipo = tramosDeTarjeta(t, desdeInscripcion, cfg);
             // Un sello por día como máximo; el corte donde se usó un premio no suma
             const vistos = new Set();
@@ -392,7 +456,8 @@ module.exports = function iniciarFidelizacion(h) {
             const actual = tipo.actual;
             const deBarbero = actual.regla === 'barbero';
             estados.set(t.id, { tarjeta: t, previas, visitas, primer_corte: desdeInscripcion[0] || null,
-                ultima_visita: ultima, frecuencia, canjes: canjesPorTarjeta.get(t.id) || [], tipo,
+                ultima_visita: ultima, frecuencia, canjes: (canjesPorTarjeta.get(t.id) || []).filter(c => c.fecha >= inicio), tipo,
+                faltas, anulada, bloqueo, inicio,
                 barber_id: deBarbero ? actual.barber_id : null,
                 barbero: deBarbero ? (premios.nombres.get(actual.barber_id) || 'su barbero') : null,
                 premio: deBarbero ? premios.de(actual.barber_id) : premios.defecto,
@@ -408,17 +473,32 @@ module.exports = function iniciarFidelizacion(h) {
                 const er = estados.get(r.id);
                 return er.previas === 0 && er.primer_corte && e.tipo.cuenta(er.primer_corte);
             });
-            const sellos = e.visitas.length + efectivos.length;
-            const usados = e.canjes.reduce((s, c) => s + Number(c.sellos_usados || 0), 0);
-            const actuales = sellos - usados;
+            // Se recorre todo en orden de fecha: los cortes y los amigos suman, el
+            // premio usado resta sus sellos, y cada falta resta 1 si tiene alguno
+            // (aunque eso le quite el premio listo). Nunca baja de cero.
+            const conSello = efectivos.filter(r => estados.get(r.id).primer_corte.date >= e.inicio);
+            const eventos = [];
+            e.visitas.forEach(c => eventos.push({ k: c.date + ' ' + c.time, suma: 1 }));
+            conSello.forEach(r => { const pc = estados.get(r.id).primer_corte; eventos.push({ k: pc.date + ' ' + pc.time, suma: 1 }); });
+            e.canjes.forEach(c => eventos.push({ k: c.fecha + ' 99', suma: -Number(c.sellos_usados || 0) }));
+            e.faltas.forEach(f => eventos.push({ k: f.date + ' ' + f.time, falta: f }));
+            eventos.sort((a, b) => a.k.localeCompare(b.k));
+            let actuales = 0;
+            const descontadas = [];
+            eventos.forEach(ev => {
+                if (ev.falta) { if (actuales > 0) { actuales--; descontadas.push(ev.falta); } }
+                else actuales = Math.max(0, actuales + ev.suma);
+            });
+            if (e.anulada) actuales = 0;
             const disponibles = actuales >= cfg.meta ? Math.floor(actuales / cfg.meta) : 0;
             Object.assign(e, {
-                referidos: { invitados: invitados.length, efectivos: efectivos.length, lista: invitados.map(r => ({
-                    id: r.id, nombre: r.nombre, cuenta: efectivos.includes(r) })) },
-                sellos_totales: sellos,
+                referidos: { invitados: invitados.length, efectivos: conSello.length, lista: invitados.map(r => ({
+                    id: r.id, nombre: r.nombre, cuenta: conSello.includes(r) })) },
+                sellos_totales: e.visitas.length + conSello.length,
+                faltas_descontadas: descontadas,
                 progreso: Math.max(0, actuales - disponibles * cfg.meta),
                 disponibles,
-                faltan: disponibles > 0 ? 0 : Math.max(0, cfg.meta - Math.max(0, actuales))
+                faltan: disponibles > 0 ? 0 : Math.max(0, cfg.meta - actuales)
             });
         });
         return { cfg, premios, tarjetas, canjes, estados, colaDeCliente };
@@ -442,6 +522,9 @@ module.exports = function iniciarFidelizacion(h) {
         ultima_visita: e.ultima_visita,
         visitas: e.visitas.length,
         canjes: e.canjes.length,
+        faltas: e.faltas.length,                       // citas a las que no vino (desde la inscripción)
+        faltas_descontadas: e.faltas_descontadas.length, // las que le quitaron un sello
+        anulada: e.anulada,
         referidos: { invitados: e.referidos.invitados, efectivos: e.referidos.efectivos },
         acepta_avisos: !!e.tarjeta.acepta_avisos,
         tiene_correo: !!e.tarjeta.correo,
@@ -468,7 +551,9 @@ module.exports = function iniciarFidelizacion(h) {
             enlace: enlaceTarjeta(e.tarjeta),
             era_cliente: e.previas > 0,
             frecuencia: e.frecuencia,
-            referido_por: e.tarjeta.referido_por || null
+            referido_por: e.tarjeta.referido_por || null,
+            bloqueo: e.bloqueo ? { anulada: e.anulada, desde: e.bloqueo.desde, motivo: e.bloqueo.motivo,
+                permitida_desde: e.bloqueo.permitido ? e.bloqueo.permitido_desde : null } : null
         };
     };
 
@@ -533,7 +618,7 @@ module.exports = function iniciarFidelizacion(h) {
         const lista = [];
         estados.forEach(e => {
             const t = e.tarjeta;
-            if (!t.correo || !t.acepta_avisos) return;
+            if (!t.correo || !t.acepta_avisos || e.anulada) return;
             const nombre = escaparHtmlCorreo(String(t.nombre).split(' ')[0]);
             const premio = describirPremio(e.premio);
             const conQuien = e.barbero ? ` con ${escaparHtmlCorreo(e.barbero)}` : '';
@@ -675,6 +760,15 @@ module.exports = function iniciarFidelizacion(h) {
 
         // Un teléfono, una tarjeta. Si ya existe no se muestra: se le manda por correo
         // (así nadie puede ver la tarjeta de otro escribiendo su número).
+        // Lista negra: el teléfono (o el correo) bloqueado en la agenda no saca tarjeta,
+        // y una tarjeta anulada no se puede volver a crear aunque lo desbloqueen.
+        const NO_PUEDE = 'Este teléfono no puede inscribirse en la tarjeta. Consulta en el local.';
+        const bloqueo = await una(fdb, `SELECT permitido FROM fid_bloqueos WHERE cola = ?`, [cola]);
+        const permitida = !!(bloqueo && bloqueo.permitido);
+        const enListaNegra = (await listaNegraAgenda()).desde(cola, correo) >= 0;
+        if (!permitida && (bloqueo || enListaNegra)) {
+            return res.status(403).json({ success: false, bloqueada: true, error: NO_PUEDE });
+        }
         const existe = await una(fdb, `SELECT * FROM fid_tarjetas WHERE cola = ?`, [cola]);
         if (existe) {
             let reenviada = false;
@@ -722,7 +816,9 @@ module.exports = function iniciarFidelizacion(h) {
         const t = await tarjetaPorToken(req.params.token);
         if (!t) return res.status(404).json({ success: false, error: 'No encontramos esta tarjeta.' });
         const { cfg, estados } = await calcular();
-        res.json({ success: true, tarjeta: vistaCliente(estados.get(t.id), cfg) });
+        const e = estados.get(t.id);
+        if (e.anulada) return res.status(410).json({ success: false, anulada: true, error: 'Esta tarjeta fue anulada. Si tienes dudas, consulta en el local.' });
+        res.json({ success: true, tarjeta: vistaCliente(e, cfg) });
     }));
 
     app.post(PUB + '/tarjeta/:token/avisos', ruta(async (req, res) => {
@@ -805,12 +901,15 @@ module.exports = function iniciarFidelizacion(h) {
             canjes: e.canjes.slice().reverse().map(c => ({ id: c.id, fecha: c.fecha, barbero: c.barbero, monto: c.monto, tipo: c.tipo,
                 premio: describirPremio(c), paga: c.paga === 'local' ? 'local' : 'barbero' })),
             referidos: e.referidos.lista, citas_para_beneficio: validas,
+            faltas: e.faltas.slice().reverse().map(f => ({ fecha: f.date, barbero: premios.nombres.get(f.barber_id) || '',
+                descontada: e.faltas_descontadas.includes(f) })),
             // Para que el admin pueda cambiar el tipo de tarjeta
             barberos: esAdmin(req) ? premios.lista.map(b => ({ barber_id: b.barber_id, barbero: b.barbero })) : undefined });
     }));
 
     // Por qué no se puede usar el premio en una cita (calculado sin contar esa cita); null si se puede
     function motivoSinPremio(e, cita) {
+        if (e.anulada) return 'Esta tarjeta está anulada (lista negra).';
         if (e.disponibles < 1) return `Todavía no completa la tarjeta (le faltan ${e.faltan} sello${e.faltan === 1 ? '' : 's'}).`;
         if (e.barber_id && Number(cita.barber_id) !== e.barber_id) {
             return `Su tarjeta es con ${e.barbero}: el premio se usa en un corte con ${e.barbero}.`;
@@ -820,6 +919,27 @@ module.exports = function iniciarFidelizacion(h) {
 
     // Cambiar el tipo de una tarjeta (solo el admin). Vale desde hoy: los cortes
     // de antes se siguen contando con la regla que tenían.
+    // Tarjeta anulada por la lista negra: solo el admin la vuelve a permitir (parte de cero)
+    // o la anula a mano otra vez.
+    app.put(API + '/tarjetas/:id/permitir', soloAdmin(async (req, res) => {
+        const t = await una(fdb, `SELECT * FROM fid_tarjetas WHERE id = ?`, [Number(req.params.id)]);
+        if (!t) return res.status(404).json({ success: false, error: 'Esa tarjeta ya no existe.' });
+        const permitir = !!(req.body || {}).permitir;
+        const quien = req.user.username || '';
+        if (permitir) {
+            await ejecutar(fdb, `INSERT INTO fid_bloqueos (cola, motivo, desde, permitido, permitido_desde, permitido_en, actualizado_por)
+                VALUES (?, 'Lista negra de la agenda', ?, 1, ?, ?, ?) ON CONFLICT(cola) DO UPDATE SET permitido = 1,
+                permitido_desde = excluded.permitido_desde, permitido_en = excluded.permitido_en, actualizado_por = excluded.actualizado_por`,
+                [t.cola, hoy(), hoy(), Date.now(), quien]);
+        } else {
+            await ejecutar(fdb, `INSERT INTO fid_bloqueos (cola, motivo, desde, permitido, actualizado_por) VALUES (?, 'Anulada por el admin', ?, 0, ?)
+                ON CONFLICT(cola) DO UPDATE SET permitido = 0, desde = excluded.desde, motivo = excluded.motivo, actualizado_por = excluded.actualizado_por`,
+                [t.cola, hoy(), quien]);
+        }
+        const { cfg, premios, estados } = await calcular();
+        res.json({ success: true, tarjeta: vistaEquipo(estados.get(t.id), cfg, premios) });
+    }));
+
     app.put(API + '/tarjetas/:id/tipo', soloAdmin(async (req, res) => {
         const t = await una(fdb, `SELECT * FROM fid_tarjetas WHERE id = ?`, [Number(req.params.id)]);
         if (!t) return res.status(404).json({ success: false, error: 'Esa tarjeta ya no existe.' });
@@ -942,6 +1062,7 @@ module.exports = function iniciarFidelizacion(h) {
             numeros: {
                 inscritos: lista.length,
                 con_barbero: lista.filter(e => e.barber_id).length,
+                anuladas: lista.filter(e => e.anulada).length,
                 inscritos_mes: lista.filter(e => e.tarjeta.creada.slice(0, 7) === mes).length,
                 nuevos: lista.filter(e => e.previas === 0).length,
                 con_correo: lista.filter(e => e.tarjeta.correo).length,

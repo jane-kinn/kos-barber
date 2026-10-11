@@ -113,6 +113,8 @@ const espera = (ms) => new Promise(r => setTimeout(r, ms));
     ver('igual le avisa al barbero', m.length === 1 && m[0].to === 'kevin@barberia.cl', JSON.stringify(m.map(x => x.to)));
 
     console.log('\n=== 7. LA RESERVA POR LA WEB SIGUE IGUAL ===');
+    // El cliente primero verifica su correo con el código (ese correo no se cuenta aquí)
+    const tokPedro = await require('./verificar-correo')(BASE, 'pedro@gmail.com');
     await vaciar();
     const hor = { dias: [0,1,2,3,4,5,6], inicio: '10:00', ultima: '19:00', bloque: 60, fijos: [] };
     await api('PUT', `/api/barbers/${b.id}/horario`, { horario: hor });
@@ -120,7 +122,8 @@ const espera = (ms) => new Promise(r => setTimeout(r, ms));
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ barber_id: b.id, service_ids: String(srvs[0].id), date: '2027-05-20',
             time: '16:00', duration: 60, client_name: 'Pedro Soto', client_phone: '911112222',
-            client_email: 'pedro@gmail.com', client_message: 'Quiero fade' }) }));
+            client_email: 'pedro@gmail.com', client_message: 'Quiero fade',
+            email_token: tokPedro }) }));
     ver('la web acepta la reserva', web && web.success, JSON.stringify(web));
     await espera(900);
     m = await buzon();
@@ -129,11 +132,13 @@ const espera = (ms) => new Promise(r => setTimeout(r, ms));
     ver('con su botón de confirmar', wCliente && /CONFIRMAR MI CITA/.test(wCliente.html));
 
     console.log('\n=== 8. CORREO PEGADO SUCIO, DESDE LA WEB ===');
+    const tokAna = await require('./verificar-correo')(BASE, 'Ana Rojas <ANA@Gmail.com>\u00a0');
     await vaciar();
     await fetch(`${BASE}/api/public/appointments`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ barber_id: b.id, service_ids: String(srvs[0].id), date: '2027-05-21',
             time: '16:00', duration: 60, client_name: 'Ana Rojas', client_phone: '911113333',
-            client_email: 'Ana Rojas <ANA@Gmail.com>\u00a0' }) });
+            client_email: 'Ana Rojas <ANA@Gmail.com>\u00a0',
+            email_token: tokAna }) });
     await espera(900);
     m = await buzon();
     ver('el servidor guarda y usa el correo limpio', m.some(x => x.to === 'ana@gmail.com'), JSON.stringify(m.map(x => x.to)));

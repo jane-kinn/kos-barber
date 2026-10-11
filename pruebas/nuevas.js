@@ -1,4 +1,6 @@
 const B='http://127.0.0.1:4072'; const C=require(process.env.KOS_CONFIG);
+// Cada reserva web exige el correo verificado con el código, como un cliente real
+const tok=(correo)=>require('./verificar-correo')(B, correo);
 let ok=0, mal=0;
 // Las reservas públicas tienen que ser a futuro: se calcula el próximo día de la
 // semana pedido (0 = domingo ... 6 = sábado), siempre desde mañana en adelante.
@@ -49,14 +51,14 @@ const api=async(m,r,b,t)=>{const h={'Content-Type':'application/json'};if(t)h.Au
  chk('el bloqueo viaja a la página pública', bb2.horario.fijos && bb2.horario.fijos[0].nombre==='Almuerzo');
  // el próximo lunes a las 13:00 -> debe rechazarse
  const r1=await api('POST','/api/public/appointments',{barber_id:b1.d.id,service_ids:String(s1.d.id),
-   date:LUNES,time:'13:00',duration:60,client_name:'Test',client_phone:'+56911112222',client_email:'t@t.cl'});
+   date:LUNES,time:'13:00',duration:60,client_name:'Test',client_phone:'+56911112222',client_email:'t@t.cl',email_token:await tok('t@t.cl')});
  chk('la web NO deja reservar dentro del almuerzo', r1.s===400, 'status '+r1.s+' '+JSON.stringify(r1.d).slice(0,70));
  const r2=await api('POST','/api/public/appointments',{barber_id:b1.d.id,service_ids:String(s1.d.id),
-   date:LUNES,time:'15:00',duration:60,client_name:'Test2',client_phone:'+56922223333',client_email:'t2@t.cl'});
+   date:LUNES,time:'15:00',duration:60,client_name:'Test2',client_phone:'+56922223333',client_email:'t2@t.cl',email_token:await tok('t2@t.cl')});
  chk('sí deja reservar fuera del almuerzo', r2.s===200, 'status '+r2.s+' '+JSON.stringify(r2.d).slice(0,70));
  // el sábado no está en los días del bloqueo
  const r3=await api('POST','/api/public/appointments',{barber_id:b1.d.id,service_ids:String(s1.d.id),
-   date:SABADO,time:'13:00',duration:60,client_name:'Test3',client_phone:'+56933334444',client_email:'t3@t.cl'});
+   date:SABADO,time:'13:00',duration:60,client_name:'Test3',client_phone:'+56933334444',client_email:'t3@t.cl',email_token:await tok('t3@t.cl')});
  chk('el sábado (sin bloqueo) sí se puede a las 13:00', r3.s===200, 'status '+r3.s+' '+JSON.stringify(r3.d).slice(0,70));
  const malo=await api('PUT','/api/barbers/'+b1.d.id+'/horario',{...hor,
    fijos:[{nombre:'X',inicio:'14:00',fin:'13:00',dias:[1]}]},T);

@@ -90,7 +90,7 @@ app (solo en celular).
 
 appointments, clients, barbers, services, categories, modalities, users, sessions,
 settings, ledger (cuenta corriente), arriendo_omitido, consumables, expenses,
-membership, membership_payments.
+membership, membership_payments, lista_negra, correo_codigos, correos_verificados.
 
 ---
 
@@ -148,6 +148,24 @@ invisibles de WhatsApp, `mailto:`, "Nombre <correo>", comas finales).
   ventanas emergentes dejaban de verse en el celular.
 - Las ventanas emergentes se abren con `abrirVentana()` y se cierran con `cerrarVentana()`.
 
+**Lista negra estricta** (octubre 2026). Bloquear a un cliente deja en `lista_negra` su
+**teléfono** (últimos 8 dígitos, `claveTelefono`) y su **correo** (`claveCorreo`:
+minúsculas, sin "+algo", y en Gmail sin puntos). Al reservar por la web basta con que
+coincida UNO de los dos; si coincide uno y el otro es nuevo, el nuevo también queda
+bloqueado ("contagio"). Se bloquea por 3 inasistencias (`sincronizarListaNegra`), por el
+admin (pestaña Clientes, con motivo) o por un barbero desde una cita suya
+(`/api/appointments/:id/bloquear-cliente`, con motivo, y puede cancelar sus horas que
+vienen). **Solo el admin desbloquea**; si un dato también es de otro cliente bloqueado,
+sigue bloqueado y se le avisa. El mensaje al cliente nunca dice el motivo.
+
+**Correo verificado antes de reservar** (octubre 2026). La reserva web exige
+`email_token`: el cliente pide un código de 6 números (`/api/public/correo/codigo`, vence
+en 10 min, máx. 5 por hora y 1 cada 45 s por correo, 20 por hora por conexión) y lo escribe
+en la página (`/api/public/correo/verificar`, máx. 5 intentos). El celular recuerda el
+correo verificado 90 días (`kos_correos_verificados` en localStorage). Se rechazan los
+correos temporales (`DOMINIOS_DESECHABLES`). Un bloqueado no recibe código. Sin clave de
+Resend (PC de pruebas) no se exige. Las reservas desde el panel no piden código.
+
 **Caracteres invisibles.** Al escribir expresiones regulares con `\u200b`, `\u00a0`,
 etc., escríbelas como texto escapado, nunca con el carácter real pegado. Ya pasó que
 el archivo quedó con caracteres invisibles y el servidor no arrancó.
@@ -202,6 +220,15 @@ Google Wallet: es una página que el cliente guarda en la pantalla de inicio).
 - Los sellos se cuentan solos, nunca se guardan: una cita **atendida** con al menos un
   servicio del listado = 1 sello, desde el día de la inscripción, máximo 1 por día. Los
   montos extra no cuentan. El cliente se reconoce por su teléfono (últimos 8 dígitos).
+- **Faltar a una cita** ("no asistió") descuenta 1 sello, aunque le quite el premio listo
+  (acordado con Alejandro). Sin sellos, solo queda el strike de la agenda: nunca baja de
+  cero ni se cobra después. Todo se recorre en orden de fecha.
+- **Lista negra = tarjeta anulada.** Si el teléfono o el correo de la tarjeta está en la
+  lista negra de la agenda, la tarjeta se anula (`fid_bloqueos`, por teléfono): no suma,
+  no usa premios, no recibe avisos y no se puede sacar otra, aunque después lo
+  desbloqueen en la agenda. Solo el admin la vuelve a permitir desde la ficha (parte de
+  cero desde ese día) o la anula a mano. Si lo vuelven a bloquear después, se anula de nuevo.
+  Los premios ya entregados siguen en el reporte.
 - La cita donde se usa el beneficio **no suma sello**, y el beneficio no se puede usar
   en el corte que completa la tarjeta (es para el siguiente).
 - **Quién paga el premio** queda anotado en cada canje (`fid_canjes.paga`): el barbero de la
@@ -260,12 +287,14 @@ Panel en http://localhost:3000/administracion. Si `sqlite3` no se instala, prueb
 
 ```
 node pruebas/correr.js            todas (unos 240 controles, ~1 minuto)
-node pruebas/correr.js correos    solo una: pruebas, horas, nuevas, cuenta, dias, correos, extra, fidelizacion
+node pruebas/correr.js correos    solo una: pruebas, horas, nuevas, cuenta, dias, correos, extra, fidelizacion, seguridad
 ```
 
 Cada prueba levanta el `server.js` real en una carpeta temporal con una base nueva y
 una configuración de prueba, y le hace las mismas peticiones que haría el panel. No
 toca `src/barberia.sqlite` ni `src/config.js`. Los correos se atrapan (no salen).
+Las reservas web de las pruebas verifican el correo igual que un cliente, con
+`pruebas/verificar-correo.js` (lee el código del buzón de prueba).
 
 **Corre todas antes de entregar cualquier cambio.** Si agregas una función nueva,
 agrega su prueba. Si una prueba vieja choca con un cambio pedido a propósito, cambia

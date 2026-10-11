@@ -78,6 +78,9 @@
         .mini-sellos i { width: 9px; height: 9px; border-radius: 50%; border: 1px solid #4a4a55; display: block; }
         .mini-sellos i.si { background: var(--azul-claro); border-color: var(--azul-claro); }
         .insignia { font-size: 0.7em; font-weight: 700; padding: 4px 9px; border-radius: 99px; white-space: nowrap; }
+        .insignia.roja { background: rgba(231, 76, 60, 0.14); color: #ff8a80; border: 1px solid rgba(231, 76, 60, 0.5); }
+        .bloque-anulada { border: 1px solid rgba(231, 76, 60, 0.5); background: linear-gradient(135deg, rgba(231, 76, 60, 0.1), transparent 70%); border-radius: 14px; padding: 14px; margin: 12px 0; }
+        .bloque-anulada h4 { margin: 0 0 4px; color: #ff8a80; font-size: 0.92em; }
         .insignia.oro { background: rgba(232, 196, 106, 0.16); color: var(--oro); border: 1px solid rgba(232, 196, 106, 0.45); }
         .vacio { color: var(--suave); text-align: center; font-size: 0.85em; padding: 26px 10px; }
 
@@ -429,6 +432,7 @@
         $('buscar').addEventListener('input', () => { clearTimeout(temporizador); temporizador = setTimeout(buscar, 250); });
 
         const miniSellos = (t) => {
+            if (t.anulada) return `<span class="insignia roja">Anulada</span>`;
             if (t.disponibles > 0) return `<span class="insignia oro">Premio disponible</span>`;
             let h = '<div class="mini-sellos">';
             for (let i = 1; i <= t.meta; i++) h += `<i class="${i <= t.sellos ? 'si' : ''}"></i>`;
@@ -520,13 +524,24 @@
             const visitas = (r.visitas || []).map(v => `<li><span>${fecha(v.fecha)}</span><span>${escaparHTML(v.barbero)}</span></li>`).join('');
             const canjes = (r.canjes || []).map(c => `<li><span>${fecha(c.fecha)} · ${escaparHTML(c.barbero)} · ${escaparHTML(c.premio)}${c.paga === 'local' ? ' · lo pagó el local' : ''}</span>
                 <span>${pesos(c.monto)} ${esAdmin() ? `<button class="btn peligro chico" data-deshacer="${c.id}">Deshacer</button>` : ''}</span></li>`).join('');
+            const faltas = (r.faltas || []).map(x => `<li><span>${fecha(x.fecha)} · ${escaparHTML(x.barbero)}</span><span>${x.descontada ? '−1 sello' : 'Sin sellos que descontar'}</span></li>`).join('');
+            // Lista negra: tarjeta anulada (o vuelta a permitir por el admin)
+            let anulada = '';
+            if (t.anulada) {
+                anulada = `<div class="bloque-anulada"><h4>Tarjeta anulada</h4>
+                    <p class="ayuda" style="margin:0;">${escaparHTML((t.bloqueo && t.bloqueo.motivo) || 'Lista negra')}${t.bloqueo && t.bloqueo.desde ? ', desde el ' + fecha(t.bloqueo.desde) : ''}.
+                    No suma sellos, no puede usar premios y no puede sacar otra tarjeta, aunque lo desbloqueen en la agenda.${esAdmin() ? ' Si la vuelves a permitir, parte de cero.' : ''}</p></div>`;
+            } else if (t.bloqueo && t.bloqueo.permitida_desde) {
+                anulada = `<p class="ayuda" style="margin:10px 0 0;">Estuvo anulada por lista negra; el admin la volvió a permitir el ${fecha(t.bloqueo.permitida_desde)} y cuenta desde ese día.</p>`;
+            }
             const referidos = (r.referidos || []).map(x => `<li><span>${escaparHTML(x.nombre)}</span><span>${x.cuenta ? 'Ya cuenta: +1 sello' : 'Esperando su primer corte'}</span></li>`).join('');
 
             $('ficha').innerHTML = `<button class="cerrar" id="ficha-cerrar" aria-label="Cerrar">${ICO.cerrar}</button>
                 <div class="ficha-cabeza"><h2>${escaparHTML(t.nombre)}</h2>
                     <span class="ayuda">Inscrito el ${fecha(t.miembro_desde)}${t.era_cliente ? ' · ya era cliente' : ' · cliente nuevo'}${r.referido_por_nombre ? ' · invitado por ' + escaparHTML(r.referido_por_nombre) : ''}</span></div>
-                ${tipoBloque}
-                ${sellos}
+                ${anulada}
+                ${t.anulada ? '' : tipoBloque}
+                ${t.anulada ? '' : sellos}
                 <span class="ayuda">${t.visitas} corte${t.visitas === 1 ? '' : 's'} desde que se inscribió. ${ritmo}${recordar}</span>
                 ${beneficio}
                 <div class="datos">
@@ -540,10 +555,13 @@
                 <div class="qr">${qrSvg(t.enlace, 4)}</div>
                 <div class="acciones">
                     ${t.tiene_correo ? `<button class="btn" id="ficha-reenviar">${ICO.correo} Reenviar por correo</button>` : ''}
+                    ${esAdmin() ? (t.anulada ? `<button class="btn" id="ficha-permitir">Volver a permitir la tarjeta</button>`
+                        : `<button class="btn peligro" id="ficha-anular">Anular tarjeta</button>`) : ''}
                     ${esAdmin() ? `<button class="btn peligro" id="ficha-borrar">Borrar tarjeta</button>` : ''}
                 </div>
                 ${visitas ? `<div class="subtitulo">Cortes que suman sello</div><ul class="lista-simple">${visitas}</ul>` : ''}
                 ${canjes ? `<div class="subtitulo">Premios usados</div><ul class="lista-simple">${canjes}</ul>` : ''}
+                ${faltas ? `<div class="subtitulo">Citas a las que faltó</div><ul class="lista-simple">${faltas}</ul>` : ''}
                 ${referidos ? `<div class="subtitulo">Amigos que invitó</div><ul class="lista-simple">${referidos}</ul>` : ''}`;
             $('ventana-ficha').classList.remove('oculto');
             document.body.style.overflow = 'hidden';
@@ -554,6 +572,16 @@
                 const x = await api('POST', `/api/fidelizacion/tarjetas/${t.id}/reenviar`).catch(() => null);
                 if (x) avisar(x.success ? 'Tarjeta enviada a su correo.' : x.error);
             };
+            const cambiarPermiso = async (permitir) => {
+                const texto = permitir
+                    ? `¿Volver a permitir la tarjeta de ${t.nombre}?\n\nParte de cero: los sellos de antes no vuelven.`
+                    : `¿Anular la tarjeta de ${t.nombre}?\n\nDeja de sumar sellos, no puede usar premios y no puede sacar otra. Puedes volver a permitirla después.`;
+                if (!confirm(texto)) return;
+                const x = await api('PUT', `/api/fidelizacion/tarjetas/${t.id}/permitir`, { permitir }).catch(() => null);
+                if (x && x.success) { avisar(permitir ? 'Tarjeta permitida otra vez.' : 'Tarjeta anulada.'); abrirFicha(t.id); buscar(); } else if (x) avisar(x.error);
+            };
+            if ($('ficha-permitir')) $('ficha-permitir').onclick = () => cambiarPermiso(true);
+            if ($('ficha-anular')) $('ficha-anular').onclick = () => cambiarPermiso(false);
             if ($('ficha-borrar')) $('ficha-borrar').onclick = async () => {
                 if (!confirm(`¿Borrar la tarjeta de ${t.nombre}? Se pierden sus sellos y sus premios usados. No se puede deshacer.`)) return;
                 const x = await api('DELETE', `/api/fidelizacion/tarjetas/${t.id}`).catch(() => null);
@@ -705,6 +733,7 @@
             $('tiles').innerHTML =
                 tile('Clientes inscritos', n.inscritos, `${n.inscritos_mes} este mes · ${n.nuevos} nuevos`, true) +
                 tile('Tarjetas con barbero', n.con_barbero, `${n.inscritos - n.con_barbero} son de la barbería`) +
+                tile('Anuladas', n.anuladas, 'Por lista negra o por el admin') +
                 tile('Vuelta a 30 días', pct(n.vuelta_30), n.vuelta_30_base ? `de ${n.vuelta_30_base} inscritos hace +30 días` : 'Se calcula al mes de inscribirse') +
                 tile('Activos a 90 días', pct(n.activos_90), 'Con un corte en los últimos 90 días') +
                 tile('Tasa de canje', pct(n.tasa_canje), `${n.beneficios_usados} usado${n.beneficios_usados === 1 ? '' : 's'} de ${n.beneficios_ganados} ganado${n.beneficios_ganados === 1 ? '' : 's'}`) +

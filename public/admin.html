@@ -1363,6 +1363,11 @@
         button.ag-btn { width: auto; margin: 0; padding: 10px 18px; font-size: 0.85em; font-weight: 700; border-radius: 8px; }
         button.ag-btn-outline-danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
         button.ag-btn-outline-danger:hover:not(:disabled) { background: rgba(231, 76, 60, 0.12); box-shadow: none; }
+        button.ag-btn-danger { background: var(--danger); border: 1px solid var(--danger); color: #fff; }
+        button.ag-btn-danger:hover:not(:disabled) { background: #c0392b; box-shadow: none; }
+        .ag-lista-negra { display: flex; align-items: center; gap: 8px; color: var(--danger); background: rgba(231, 76, 60, 0.1);
+            border: 1px solid rgba(231, 76, 60, 0.45); border-radius: 8px; padding: 9px 12px; font-size: 0.85em; font-weight: 600; margin-bottom: 12px; }
+        .ag-lista-negra svg { width: 16px; height: 16px; flex-shrink: 0; }
         button.ag-btn-extra { background: rgba(46, 204, 113, 0.08); border: 1px dashed var(--success); color: var(--success); }
         button.ag-btn-sutil { background: transparent; border: 1px solid var(--border-color); color: var(--text-muted); font-weight: 500; }
         button.ag-btn-sutil:hover:not(:disabled) { background: rgba(255, 255, 255, 0.04); color: var(--text-light); box-shadow: none; }
@@ -5189,10 +5194,15 @@
             globalClients = comoLista(await res.json());
 
             document.getElementById('list-clients').innerHTML = globalClients.map(c => {
-                const isBlocked = c.no_show_count >= 3;
+                // El servidor dice si está bloqueado: por inasistencias o porque su
+                // teléfono o correo está en la lista negra (aunque sea otra ficha)
+                const isBlocked = c.bloqueado !== undefined ? !!c.bloqueado : c.no_show_count >= 3;
+                const ORIGEN_BLOQUEO = { strikes: 'Por inasistencias', admin: 'Bloqueado por el admin', barbero: 'Bloqueado por un barbero', contagio: 'Usó datos de un cliente bloqueado' };
+                const detalleBloqueo = isBlocked && c.bloqueo ? `<span style="font-size:0.78em; color:var(--danger); background:rgba(231,76,60,0.08); padding:3px 8px; border-radius:4px;">${escaparHTML(ORIGEN_BLOQUEO[c.bloqueo.origen] || 'Bloqueado')}${c.bloqueo.por ? ' (' + escaparHTML(c.bloqueo.por) + ')' : ''}${c.bloqueo.motivo ? ': ' + escaparHTML(c.bloqueo.motivo) : ''}</span>` : '';
 
-                // Botón dinámico: si está bloqueado muestra un fondo rojo suave y un candado cerrado
-                const blockBtn = `<button class="btn-icon" style="background: ${isBlocked ? 'rgba(231,76,60,0.12)' : 'transparent'}; color: ${isBlocked ? 'var(--danger)' : 'var(--text-muted)'}; border: 1px solid ${isBlocked ? 'var(--danger)' : 'var(--border-color)'}; margin-right: 2px;" onclick="toggleClientBlock(${c.id})" title="${isBlocked ? 'Desbloquear Acceso Web' : 'Bloquear Acceso Manualmente'}">${isBlocked ? SVGs.lock : SVGs.unlock}</button>`;
+                // Botón dinámico: si está bloqueado muestra un fondo rojo suave y un candado cerrado.
+                // Solo el admin bloquea o desbloquea desde aquí (el barbero bloquea desde la cita).
+                const blockBtn = `<button class="btn-icon admin-only" style="background: ${isBlocked ? 'rgba(231,76,60,0.12)' : 'transparent'}; color: ${isBlocked ? 'var(--danger)' : 'var(--text-muted)'}; border: 1px solid ${isBlocked ? 'var(--danger)' : 'var(--border-color)'}; margin-right: 2px;" onclick="toggleClientBlock(${c.id})" title="${isBlocked ? 'Desbloquear Acceso Web' : 'Bloquear Acceso Manualmente'}">${isBlocked ? SVGs.lock : SVGs.unlock}</button>`;
 
                 return `<li>
                     <div class="list-item-content" style="display:flex; flex-direction:column; align-items:flex-start; gap:4px;">
@@ -5204,6 +5214,7 @@
                             <span style="display:flex; align-items:center; gap:4px; word-break:break-all;">${SVGs.mail} ${escaparHTML(c.email || 'Sin correo')}</span>
                         </div>
                         ${c.notes ? `<span style="font-size:0.8em; color:var(--primary); background:rgba(0,49,255,0.05); padding:3px 8px; border-radius:4px; margin-top:2px;">${escaparHTML(c.notes)}</span>` : ''}
+                        ${detalleBloqueo}
                     </div> 
                     <div class="action-btns" style="display:flex; align-items:center;">
                         ${blockBtn}
@@ -5219,8 +5230,19 @@
 
         // Ejecutor AJAX para mutar los strikes de inasistencia en caliente
         async function toggleClientBlock(id) {
-            const res = await fetch(`/api/clients/${id}/toggle-block`, { method: 'PATCH' });
+            const c = globalClients.find(x => x.id === id) || {};
+            const bloqueado = c.bloqueado !== undefined ? !!c.bloqueado : c.no_show_count >= 3;
+            let motivo = '';
+            if (bloqueado) {
+                if (!confirm(`¿Desbloquear a ${c.name || 'este cliente'}? Su teléfono y su correo vuelven a poder reservar por la web.`)) return;
+            } else {
+                motivo = prompt(`¿Por qué bloqueas a ${c.name || 'este cliente'}? Su teléfono y su correo quedarán bloqueados para reservar por la web.`, '');
+                if (motivo === null) return;
+            }
+            const res = await fetch(`/api/clients/${id}/toggle-block`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ motivo }) });
+            const d = await res.json().catch(() => ({}));
             if (res.ok) {
+                if (d.aviso) alert(d.aviso);
                 loadClients();
             } else {
                 alert('No se pudo procesar la acción sobre el cliente.');
@@ -7059,7 +7081,10 @@
                 const botones = ESTADOS.map(([st, txt, cls]) =>
                     `<button type="button" class="ag-estado ${st === actual ? 'activo' : ''}" onclick="cambiarEstadoDesdeFicha(${a.id}, '${st}')"><i class="status-dot ${cls}"></i>${txt}</button>`).join('');
                 const ficha = a.client_notes && a.client_notes.trim() && !a.client_notes.includes('Registrado desde portal web') ? escaparHTML(a.client_notes) : '';
+                const cli = globalClients.find(x => x.id === a.client_id);
+                const enListaNegra = !!(cli && (cli.bloqueado !== undefined ? cli.bloqueado : cli.no_show_count >= 3));
                 html = `<h3 style="border:none; margin:0 0 12px 0;">${escaparHTML(a.client_name || 'Sin nombre')}</h3>` +
+                    (enListaNegra ? `<div class="ag-lista-negra">${ICO.bloqueo} Cliente en lista negra: no puede reservar por la web.</div>` : '') +
                     fila('Día', fechaLarga(a.date)) + fila('Horario', rango) + fila('Profesional', profesional) +
                     fila('Servicios', escaparHTML(a.service_name || '—')) +
                     fila('Total', `<span class="sensitive-data">${formatCLP(Number(a.sum_price) || 0)}</span>`) +
@@ -7072,11 +7097,60 @@
                     <div style="display:flex; gap:10px; flex-wrap:wrap;">
                         <button type="button" class="ag-btn" onclick="cerrarDetalleCita(); editAppointment(${a.id});">Editar / reagendar</button>
                         <button type="button" class="ag-btn ag-btn-outline-danger" onclick="eliminarCitaDesdeFicha(${a.id}, false)">Eliminar</button>
+                        ${a.client_id && !enListaNegra ? `<button type="button" class="ag-btn ag-btn-outline-danger" onclick="preguntarBloqueo(${a.id})">${ICO.bloqueo} Bloquear cliente</button>` : ''}
                     </div>`;
             }
             document.getElementById('ag-detalle').innerHTML = html;
             abrirVentana('modal-detalle-cita');
         }
+        // ===== Bloquear al cliente desde su hora (barbero o admin) =====
+        function preguntarBloqueo(id) {
+            const a = globalAppointments.find(x => x.id === id);
+            if (!a) return;
+            const esBarb = currentUserRole === 'barber';
+            document.getElementById('ag-detalle').innerHTML = `
+                <h3 style="border:none; margin:0 0 6px 0; color:var(--danger);">Bloquear a ${escaparHTML(a.client_name || 'este cliente')}</h3>
+                <p style="color:var(--text-muted); font-size:0.85em; margin-top:0; line-height:1.5;">
+                    Su teléfono y su correo quedan en la lista negra: no podrá reservar por la web con ninguno de los dos,
+                    aunque cambie el nombre o el otro dato. Su tarjeta de fidelidad se anula. Solo el admin puede desbloquearlo.</p>
+                <label style="display:block; color:var(--text-muted); font-size:0.8em; margin:14px 0 6px;">Motivo (lo verá el admin)</label>
+                <textarea id="bloq-motivo" rows="2" maxlength="200" placeholder="Ej: reservó con los datos de su hermana"
+                    style="width:100%; box-sizing:border-box; font-size:16px; font-family:inherit; resize:vertical;"></textarea>
+                <label style="display:flex; align-items:center; gap:8px; color:var(--text-muted); font-size:0.85em; margin:12px 0 4px; cursor:pointer;">
+                    <input type="checkbox" id="bloq-cancelar" checked style="width:auto; margin:0; accent-color:var(--danger);">
+                    Cancelar también sus horas que vienen${esBarb ? ' contigo' : ''}
+                </label>
+                <p id="bloq-error" style="color:var(--danger); font-size:0.82em; min-height:1.2em; margin:6px 0 0;"></p>
+                <div style="display:flex; gap:10px; margin-top:10px; flex-wrap:wrap;">
+                    <button type="button" class="ag-btn ag-btn-danger" id="bloq-confirmar" onclick="confirmarBloqueo(${id})">Bloquear</button>
+                    <button type="button" class="ag-btn" style="background:transparent; border:1px solid var(--border-color); color:var(--text-muted);"
+                        onclick="abrirDetalleCita(${id})">Volver</button>
+                </div>`;
+            abrirVentana('modal-detalle-cita');
+            setTimeout(() => { const m = document.getElementById('bloq-motivo'); if (m) m.focus(); }, 50);
+        }
+
+        async function confirmarBloqueo(id) {
+            const motivo = document.getElementById('bloq-motivo').value.trim();
+            const error = document.getElementById('bloq-error');
+            if (motivo.length < 3) { error.innerText = 'Escribe el motivo del bloqueo.'; return; }
+            const boton = document.getElementById('bloq-confirmar');
+            boton.disabled = true; boton.innerText = 'Bloqueando...';
+            const res = await fetch(`/api/appointments/${id}/bloquear-cliente`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ motivo, cancelar_horas: document.getElementById('bloq-cancelar').checked }) });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok || !d.success) {
+                boton.disabled = false; boton.innerText = 'Bloquear';
+                error.innerText = d.error || 'No se pudo bloquear. Inténtalo de nuevo.';
+                return;
+            }
+            cerrarDetalleCita();
+            alert(d.canceladas ? `Cliente bloqueado. ${d.canceladas === 1 ? 'Se canceló 1 hora' : `Se cancelaron ${d.canceladas} horas`}.` : 'Cliente bloqueado.');
+            window.lastApptHash = null;
+            await recargar('citas', 'resumen');
+            loadClients();
+        }
+
         // ===== V5.8: medio de pago =====
         const NOMBRE_PAGO = { efectivo: 'Efectivo', transferencia: 'Transferencia' };
         const ICONO_PAGO = { efectivo: ICO.efectivo, transferencia: ICO.transferencia };

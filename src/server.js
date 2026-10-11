@@ -524,6 +524,29 @@ db.serialize(() => {
     db.run(`CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, phone TEXT, email TEXT, notes TEXT)`);
     db.run(`ALTER TABLE clients ADD COLUMN no_show_count INTEGER DEFAULT 0`, () => { });
 
+    // Lista negra por DATO, no por ficha: si un bloqueado vuelve con otro nombre o
+    // con otro correo pero el mismo teléfono (o al revés), igual se le reconoce.
+    // tipo = 'telefono' (últimos 8 dígitos) o 'correo' (normalizado, ver claveCorreo).
+    db.run(`CREATE TABLE IF NOT EXISTS lista_negra (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tipo TEXT NOT NULL,
+        valor TEXT NOT NULL,
+        client_id INTEGER,
+        origen TEXT,            -- strikes | admin | barbero | contagio
+        motivo TEXT,
+        por TEXT,
+        creado_en INTEGER,
+        UNIQUE (tipo, valor)
+    )`, () => sincronizarListaNegra());
+
+    // Verificación del correo antes de reservar por la web: el código de 6 números
+    // que se manda al correo, y los correos ya verificados (el celular los recuerda).
+    db.run(`CREATE TABLE IF NOT EXISTS correo_codigos (
+        correo TEXT PRIMARY KEY, codigo_hash TEXT, expira INTEGER, intentos INTEGER DEFAULT 0,
+        enviados INTEGER DEFAULT 0, ventana_desde INTEGER, ultimo_envio INTEGER)`);
+    db.run(`CREATE TABLE IF NOT EXISTS correos_verificados (
+        token_hash TEXT PRIMARY KEY, correo TEXT NOT NULL, expira INTEGER NOT NULL, creado_en INTEGER)`);
+
     db.run(`CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)`);
 
     db.run(`CREATE TABLE IF NOT EXISTS services (id INTEGER PRIMARY KEY AUTOINCREMENT, category_id INTEGER, name TEXT, duration INTEGER, price REAL, image TEXT, sort_order INTEGER DEFAULT 0, description TEXT)`);
@@ -1504,7 +1527,16 @@ app.get('/api/clients', (req, res) => {
     const columnas = esBarbero(req) ? 'id, name, phone, email, no_show_count' : '*';
     db.all(`SELECT ${columnas} FROM clients ORDER BY name`, [], (err, rows) => {
         if (err) return fallo(res, err);
-        res.json(rows || []);
+        // Bloqueado por inasistencias o porque su teléfono o correo está en la lista negra
+        estadosDeBloqueo(rows || [], (estados) => res.json((rows || []).map((c, i) => {
+            const e = estados[i];
+            const fila = { ...c, bloqueado: e.bloqueado };
+            if (!esBarbero(req) && e.bloqueado) {
+                fila.bloqueo = e.fila ? { origen: e.fila.origen, motivo: e.fila.motivo, por: e.fila.por, fecha: e.fila.creado_en }
+                    : { origen: 'strikes', motivo: `${CONFIG.STRIKES_PARA_BLOQUEO} inasistencias` };
+            }
+            return fila;
+        })));
     });
 });
 
@@ -1556,17 +1588,153 @@ app.delete('/api/clients/:id', soloAdmin, (req, res) => {
     });
 });
 
+// =====================================================================
+//  LISTA NEGRA ESTRICTA
+//  Un cliente bloqueado (por inasistencias, por el admin o por un barbero)
+//  deja bloqueados su TELÉFONO y su CORREO. Al reservar por la web basta con
+//  que coincida uno de los dos. Si coincide uno y el otro es nuevo, el nuevo
+//  también queda bloqueado ("contagio"): así no sirve cambiar solo el correo.
+//  Bloquea: admin y barberos (estos, desde una cita suya). Desbloquea: solo admin.
+// =====================================================================
+
+// Teléfono: los últimos 8 dígitos (igual escrito como +569..., 9..., 56 9...)
+const claveTelefono = (t) => { const n = soloNumeros(t); return n.length >= 8 ? n.slice(-8) : ''; };
+
+// Correo: en minúsculas y sin el "+algo" (juan+2@x.cl llega al mismo buzón que juan@x.cl).
+// En Gmail además los puntos no cuentan: juan.perez@gmail.com = juanperez@gmail.com.
+function claveCorreo(c) {
+    const m = correoLimpio(c).match(/^([^@\s]+)@([^@\s]+\.[^@\s]+)$/);
+    if (!m) return '';
+    let usuario = m[1].split('+')[0];
+    let dominio = m[2];
+    if (dominio === 'googlemail.com') dominio = 'gmail.com';
+    if (dominio === 'gmail.com') usuario = usuario.replace(/\./g, '');
+    return usuario ? `${usuario}@${dominio}` : '';
+}
+
+const MENSAJE_BLOQUEADO = 'No es posible reservar con estos datos. Si crees que es un error, comunícate con el local por WhatsApp.';
+
+// Agrega el teléfono y el correo a la lista (si ya estaban, no hace nada)
+function agregarAListaNegra({ telefono, correo, client_id, origen, motivo, por }, listo) {
+    const datos = [['telefono', claveTelefono(telefono)], ['correo', claveCorreo(correo)]].filter(d => d[1]);
+    let faltan = datos.length;
+    if (!faltan) return listo && listo();
+    datos.forEach(([tipo, valor]) => {
+        db.run(`INSERT OR IGNORE INTO lista_negra (tipo, valor, client_id, origen, motivo, por, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [tipo, valor, client_id || null, origen || null, motivo ? String(motivo).slice(0, 200) : null, por || null, Date.now()],
+            () => { if (--faltan === 0 && listo) listo(); });
+    });
+}
+
+// ¿El teléfono o el correo están en la lista? Devuelve la fila encontrada o null
+function buscarEnListaNegra(telefono, correo, listo) {
+    const t = claveTelefono(telefono), c = claveCorreo(correo);
+    if (!t && !c) return listo(null, null);
+    db.get(`SELECT * FROM lista_negra WHERE (tipo = 'telefono' AND valor = ?) OR (tipo = 'correo' AND valor = ?) ORDER BY id LIMIT 1`,
+        [t || '-', c || '-'], listo);
+}
+
+// Revisa a quien quiere reservar. Si está bloqueado, deja bloqueado también el
+// dato nuevo que trajo y responde que no. Si no, sigue.
+function filtroListaNegra(res, telefono, correo, seguir) {
+    buscarEnListaNegra(telefono, correo, (err, fila) => {
+        if (err) return fallo(res, err);
+        if (!fila) return seguir();
+        agregarAListaNegra({ telefono, correo, client_id: fila.client_id, origen: 'contagio',
+            motivo: 'Intentó reservar con un dato de un cliente bloqueado' }, () => {
+            res.status(403).json({ success: false, bloqueado: true, message: MENSAJE_BLOQUEADO });
+        });
+    });
+}
+
+// Todo cliente con las inasistencias del tope queda con sus datos en la lista
+function sincronizarListaNegra(listo) {
+    db.all(`SELECT id, phone, email FROM clients WHERE COALESCE(no_show_count, 0) >= ?`, [CONFIG.STRIKES_PARA_BLOQUEO], (err, filas) => {
+        let faltan = (filas || []).length;
+        if (err || !faltan) return listo && listo();
+        filas.forEach(c => agregarAListaNegra({ telefono: c.phone, correo: c.email, client_id: c.id, origen: 'strikes',
+            motivo: `${CONFIG.STRIKES_PARA_BLOQUEO} inasistencias` }, () => { if (--faltan === 0 && listo) listo(); }));
+    });
+}
+
+function bloquearCliente(clientId, { origen, motivo, por }, listo) {
+    db.get(`SELECT id, phone, email FROM clients WHERE id = ?`, [clientId], (err, c) => {
+        if (err || !c) return listo(err || new Error('Cliente no encontrado'));
+        db.run(`UPDATE clients SET no_show_count = MAX(COALESCE(no_show_count, 0), ?) WHERE id = ?`, [CONFIG.STRIKES_PARA_BLOQUEO, c.id], () => {
+            agregarAListaNegra({ telefono: c.phone, correo: c.email, client_id: c.id, origen, motivo, por }, () => listo(null, c));
+        });
+    });
+}
+
+// Quita el bloqueo de la ficha y de sus datos. Si un dato también es de OTRO
+// cliente que sigue bloqueado, ese dato vuelve a quedar en la lista.
+function desbloquearCliente(clientId, listo) {
+    db.get(`SELECT id, phone, email FROM clients WHERE id = ?`, [clientId], (err, c) => {
+        if (err || !c) return listo(err || new Error('Cliente no encontrado'));
+        db.run(`UPDATE clients SET no_show_count = 0 WHERE id = ?`, [c.id], () => {
+            db.run(`DELETE FROM lista_negra WHERE client_id = ? OR (tipo = 'telefono' AND valor = ?) OR (tipo = 'correo' AND valor = ?)`,
+                [c.id, claveTelefono(c.phone) || '-', claveCorreo(c.email) || '-'], () => sincronizarListaNegra(() => listo(null, c)));
+        });
+    });
+}
+
+// Estado de bloqueo de cada cliente, para la lista del panel
+function estadosDeBloqueo(clientes, listo) {
+    db.all(`SELECT * FROM lista_negra`, [], (err, filas) => {
+        const porDato = new Map((filas || []).map(f => [f.tipo + ':' + f.valor, f]));
+        listo(clientes.map(c => {
+            const fila = porDato.get('telefono:' + claveTelefono(c.phone)) || porDato.get('correo:' + claveCorreo(c.email));
+            const porStrikes = Number(c.no_show_count || 0) >= CONFIG.STRIKES_PARA_BLOQUEO;
+            return { bloqueado: porStrikes || !!fila, fila: fila || null };
+        }));
+    });
+}
+
 app.patch('/api/clients/:id/toggle-block', soloAdmin, (req, res) => {
     const { id } = req.params;
-    db.get(`SELECT no_show_count FROM clients WHERE id = ?`, [id], (err, row) => {
+    db.get(`SELECT id, phone, email, no_show_count FROM clients WHERE id = ?`, [id], (err, row) => {
         if (err) return fallo(res, err);
         if (!row) return res.status(404).json({ success: false, message: 'Cliente no encontrado' });
+        estadosDeBloqueo([row], ([estado]) => {
+            if (estado.bloqueado) {
+                desbloquearCliente(row.id, (err2) => {
+                    if (err2) return fallo(res, err2);
+                    // Puede seguir bloqueado si su teléfono o correo es de otro cliente bloqueado
+                    estadosDeBloqueo([{ ...row, no_show_count: 0 }], ([despues]) => res.json({ success: true, isBlocked: despues.bloqueado,
+                        aviso: despues.bloqueado ? 'Su teléfono o correo también es de otro cliente que sigue bloqueado.' : undefined }));
+                });
+            } else {
+                const motivo = textoSeguro((req.body || {}).motivo, 200) || 'Bloqueado por el admin';
+                bloquearCliente(row.id, { origen: 'admin', motivo, por: req.user.username }, (err2) => {
+                    if (err2) return fallo(res, err2);
+                    res.json({ success: true, isBlocked: true });
+                });
+            }
+        });
+    });
+});
 
-        const tope = CONFIG.STRIKES_PARA_BLOQUEO;
-        const nuevos = row.no_show_count >= tope ? 0 : tope;
-        db.run(`UPDATE clients SET no_show_count = ? WHERE id = ?`, [nuevos, id], (err2) => {
-            if (err2) return fallo(res, err2);
-            res.json({ success: true, isBlocked: nuevos >= tope });
+// El barbero (o el admin) bloquea al cliente de una cita. Ej: reservó con datos
+// de otra persona. Puede cancelar de paso sus horas que vienen.
+app.post('/api/appointments/:id/bloquear-cliente', (req, res) => {
+    const motivo = textoSeguro((req.body || {}).motivo, 200);
+    if (motivo.length < 3) return res.status(400).json({ success: false, error: 'Escribe el motivo del bloqueo.' });
+    verificarCitaPropia(req, res, req.params.id, () => {
+        db.get(`SELECT id, client_id, barber_id FROM appointments WHERE id = ?`, [req.params.id], (err, cita) => {
+            if (err) return fallo(res, err);
+            if (!cita || !cita.client_id) return res.status(400).json({ success: false, error: 'Esta hora no tiene un cliente.' });
+            bloquearCliente(cita.client_id, { origen: esBarbero(req) ? 'barbero' : 'admin', motivo, por: req.user.username }, (err2, cliente) => {
+                if (err2) return fallo(res, err2);
+                if (!(req.body || {}).cancelar_horas) return res.json({ success: true, canceladas: 0 });
+                // El barbero solo cancela horas suyas; el admin, todas las que vienen
+                const soloSuyas = esBarbero(req) ? ' AND barber_id = ?' : '';
+                const params = [cliente.id, fechaLocal(new Date())].concat(esBarbero(req) ? [req.user.barber_id] : []);
+                db.run(`UPDATE appointments SET status = 'cancelada' WHERE client_id = ? AND date >= ?
+                        AND status IN ('pendiente', 'confirmada')${soloSuyas}`, params, function (err3) {
+                    if (err3) return fallo(res, err3);
+                    res.json({ success: true, canceladas: this.changes });
+                });
+            });
         });
     });
 });
@@ -1941,7 +2109,9 @@ app.patch('/api/appointments/:id/status', (req, res) => {
                 // El "AND status != 'no asistio'" evita que apretar el botón dos veces
                 // sume dos faltas y mande al cliente a la lista negra sin corresponder.
                 db.run(`UPDATE clients SET no_show_count = COALESCE(no_show_count, 0) + 1
-                        WHERE id = (SELECT client_id FROM appointments WHERE id = ? AND status != 'no asistio')`, [appointmentId]);
+                        WHERE id = (SELECT client_id FROM appointments WHERE id = ? AND status != 'no asistio')`, [appointmentId],
+                    // Si con esta falta llegó al tope, su teléfono y correo pasan a la lista negra
+                    () => sincronizarListaNegra());
             }
             // Al marcarla atendida se guarda cuánto valió HOY, para que los reportes
             // de meses pasados no cambien si después se modifican los precios.
@@ -2230,6 +2400,131 @@ app.get('/api/public/booked-times', (req, res) => {
         });
 });
 
+// =====================================================================
+//  VERIFICACIÓN DEL CORREO (antes de reservar por la web)
+//  Se manda un código de 6 números al correo; solo quien lo recibe puede
+//  reservar. Un correo inventado o mal escrito no recibe nada y no pasa.
+//  Una vez verificado, ese celular lo recuerda 90 días (no se pide cada vez).
+// =====================================================================
+const CODIGO_VIGENCIA_MS = 10 * 60 * 1000;
+const VERIFICADO_VIGENCIA_MS = 90 * 24 * 60 * 60 * 1000;
+const MAX_INTENTOS_CODIGO = 5;
+const MAX_CODIGOS_POR_HORA = 5;
+
+// Correos desechables (duran minutos): no sirven para avisar de una hora
+const DOMINIOS_DESECHABLES = new Set(['mailinator.com', 'yopmail.com', 'yopmail.net', 'yopmail.fr', 'guerrillamail.com',
+    'guerrillamail.info', 'guerrillamail.net', 'sharklasers.com', 'grr.la', '10minutemail.com', '10minutemail.net',
+    'temp-mail.org', 'temp-mail.io', 'tempmail.com', 'tempmail.net', 'tempmail.dev', 'tmpmail.org', 'tmpmail.net',
+    'trashmail.com', 'trashmail.de', 'getnada.com', 'nada.email', 'maildrop.cc', 'dispostable.com', 'mohmal.com',
+    'emailondeck.com', 'throwawaymail.com', 'fakeinbox.com', 'mintemail.com', 'mailnesia.com', 'tempr.email',
+    'moakt.com', 'burnermail.io', 'spamgourmet.com', 'inboxkitten.com', 'mail.tm', 'mail.gw', 'minuteinbox.com',
+    'tempinbox.com', 'emailfake.com', 'temporary-mail.net', 'mailcatch.com', 'discard.email', 'mytemp.email',
+    'tempmailo.com', 'luxusmail.org', 'mailpoof.com', 'linshiyouxiang.net', 'emltmp.com', 'tempmail.plus']);
+const correoDesechable = (c) => DOMINIOS_DESECHABLES.has(String(c).split('@')[1] || '');
+
+// Freno por conexión, además del freno por correo: nadie puede mandar cientos de códigos
+const codigosPorIp = new Map();
+setInterval(() => codigosPorIp.clear(), 60 * 60 * 1000);
+
+// ¿El token que guardó el celular corresponde a este correo y sigue vigente?
+function correoVerificado(token, correo, listo) {
+    // Sin clave de correos (un PC de pruebas) no hay cómo mandar el código: no se exige.
+    // En el servidor real la clave existe siempre.
+    if (!CORREOS_ACTIVOS) return listo(true);
+    if (!token || !/^[0-9a-f]{48}$/.test(String(token))) return listo(false);
+    db.get(`SELECT correo FROM correos_verificados WHERE token_hash = ? AND expira > ?`, [hashToken(token), Date.now()],
+        (err, fila) => listo(!!(fila && fila.correo === correo)));
+}
+
+app.post('/api/public/correo/codigo', (req, res) => {
+    const e = correoLimpio((req.body || {}).email);
+    const p = telefonoChile((req.body || {}).phone);
+    if (!e || !correoValido(e)) return res.status(400).json({ success: false, message: 'Escribe un correo válido.' });
+    if (correoDesechable(e)) {
+        return res.status(400).json({ success: false, message: 'Ese tipo de correo temporal no sirve para reservar. Usa tu correo de siempre.' });
+    }
+    const ip = ipDe(req);
+    const usadosIp = (codigosPorIp.get(ip) || 0) + 1;
+    codigosPorIp.set(ip, usadosIp);
+    if (usadosIp > 20) return res.status(429).json({ success: false, message: 'Demasiados intentos. Prueba de nuevo en una hora.' });
+
+    // Un bloqueado no recibe código (y su dato nuevo queda bloqueado)
+    filtroListaNegra(res, p, e, () => {
+        const ahora = Date.now();
+        db.get(`SELECT * FROM correo_codigos WHERE correo = ?`, [e], (err, fila) => {
+            if (err) return fallo(res, err);
+            if (fila && fila.ultimo_envio && ahora - fila.ultimo_envio < 45 * 1000) {
+                return res.status(429).json({ success: false, ya_enviado: true, message: 'Ya te enviamos un código hace un momento: usa ese, o espera unos segundos para pedir otro.' });
+            }
+            const nuevaVentana = !fila || !fila.ventana_desde || ahora - fila.ventana_desde > 60 * 60 * 1000;
+            const enviados = nuevaVentana ? 0 : Number(fila.enviados || 0);
+            if (enviados >= MAX_CODIGOS_POR_HORA) {
+                return res.status(429).json({ success: false, message: 'Pediste muchos códigos. Prueba de nuevo en una hora.' });
+            }
+            const codigo = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+            db.run(`INSERT INTO correo_codigos (correo, codigo_hash, expira, intentos, enviados, ventana_desde, ultimo_envio)
+                    VALUES (?, ?, ?, 0, ?, ?, ?) ON CONFLICT(correo) DO UPDATE SET codigo_hash = excluded.codigo_hash,
+                    expira = excluded.expira, intentos = 0, enviados = excluded.enviados, ventana_desde = excluded.ventana_desde,
+                    ultimo_envio = excluded.ultimo_envio`,
+                [e, hashToken(e + ':' + codigo), ahora + CODIGO_VIGENCIA_MS, enviados + 1,
+                 nuevaVentana ? ahora : fila.ventana_desde, ahora], (err2) => {
+                    if (err2) return fallo(res, err2);
+                    if (!CORREOS_ACTIVOS) return res.status(503).json({ success: false, message: 'No podemos enviar correos en este momento. Reserva por WhatsApp.' });
+                    const html = plantillaCorreo({
+                        titulo: 'Tu código para reservar',
+                        saludo: 'Tu código para reservar',
+                        cuerpo: `<p style="margin:0 0 18px 0; font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:1.6; color:#a0a0a0;">Escríbelo en la página de reservas para confirmar que este correo es tuyo. Vence en 10 minutos.</p>
+                            <p style="margin:0 0 18px 0; font-family:Arial,Helvetica,sans-serif; font-size:34px; letter-spacing:8px; font-weight:bold; color:#ffffff; text-align:center;">${codigo.slice(0, 3)} ${codigo.slice(3)}</p>
+                            <p style="margin:0; font-family:Arial,Helvetica,sans-serif; font-size:12px; line-height:1.6; color:#6b6b6b;">Si no estabas reservando una hora, ignora este correo.</p>`,
+                        pie: `${CONFIG.NOMBRE_LOCAL}`
+                    });
+                    resend.emails.send({ from: CONFIG.CORREO_REMITENTE, to: e, subject: `${codigo} es tu código · ${CONFIG.NOMBRE_LOCAL}`, html })
+                        .then(r => {
+                            if (r && r.error) throw new Error(r.error.message || r.error.name);
+                            res.json({ success: true, correo: e });
+                        })
+                        .catch(errEnvio => {
+                            console.error(`⚠️  No se pudo enviar el código a ${e}:`, errEnvio && errEnvio.message);
+                            res.status(502).json({ success: false, message: 'No pudimos enviar el código a ese correo. Revisa que esté bien escrito.' });
+                        });
+                });
+        });
+    });
+});
+
+app.post('/api/public/correo/verificar', (req, res) => {
+    const e = correoLimpio((req.body || {}).email);
+    const codigo = soloNumeros((req.body || {}).codigo).slice(0, 6);
+    db.get(`SELECT * FROM correo_codigos WHERE correo = ?`, [e], (err, fila) => {
+        if (err) return fallo(res, err);
+        if (!fila || !fila.codigo_hash || fila.expira < Date.now()) {
+            return res.status(400).json({ success: false, message: 'El código venció. Pide uno nuevo.' });
+        }
+        if (fila.intentos >= MAX_INTENTOS_CODIGO) {
+            return res.status(429).json({ success: false, message: 'Demasiados intentos con este código. Pide uno nuevo.' });
+        }
+        const esperado = Buffer.from(fila.codigo_hash, 'hex');
+        const recibido = Buffer.from(hashToken(e + ':' + codigo), 'hex');
+        if (codigo.length !== 6 || !crypto.timingSafeEqual(esperado, recibido)) {
+            return db.run(`UPDATE correo_codigos SET intentos = intentos + 1 WHERE correo = ?`, [e], () =>
+                res.status(400).json({ success: false, message: 'El código no coincide. Revísalo e inténtalo de nuevo.' }));
+        }
+        const token = crypto.randomBytes(24).toString('hex');
+        db.run(`UPDATE correo_codigos SET codigo_hash = NULL WHERE correo = ?`, [e]);
+        db.run(`INSERT INTO correos_verificados (token_hash, correo, expira, creado_en) VALUES (?, ?, ?, ?)`,
+            [hashToken(token), e, Date.now() + VERIFICADO_VIGENCIA_MS, Date.now()], (err2) => {
+                if (err2) return fallo(res, err2);
+                res.json({ success: true, token });
+            });
+    });
+});
+
+// Limpieza de códigos y verificaciones vencidas
+setInterval(() => {
+    db.run(`DELETE FROM correos_verificados WHERE expira < ?`, [Date.now()]);
+    db.run(`DELETE FROM correo_codigos WHERE expira < ? AND (ventana_desde IS NULL OR ventana_desde < ?)`, [Date.now(), Date.now() - 60 * 60 * 1000]);
+}, 6 * 60 * 60 * 1000);
+
 app.post('/api/public/appointments', (req, res) => {
     const { barber_id, service_ids, date, time, duration, client_name, client_phone, client_email } = req.body;
     const mensajeCliente = String(req.body.client_message || '').trim().slice(0, 300);
@@ -2279,6 +2574,17 @@ app.post('/api/public/appointments', (req, res) => {
         return res.status(400).json({ success: false, message: 'Escribe un correo válido: ahí te llega la confirmación de tu hora.' });
     }
 
+    // --- 5c. Lista negra estricta (basta el teléfono O el correo) y correo
+    // verificado con el código de 6 números. Sin las dos cosas no se reserva.
+    filtroListaNegra(res, p, e, () => correoVerificado(req.body.email_token, e, (ok) => {
+        if (!ok) {
+            return res.status(400).json({ success: false, verificar_correo: true,
+                message: 'Confirma tu correo con el código que te enviamos antes de reservar.' });
+        }
+        validarHoraYAgendar();
+    }));
+
+    function validarHoraYAgendar() {
     // --- 6. La duración la calcula el SERVIDOR con los servicios elegidos.
     // Antes se creía la que mandaba el navegador: alguien podía declarar 15
     // minutos para un corte de 60 y meterse en un hueco donde no cabía,
@@ -2334,6 +2640,7 @@ app.post('/api/public/appointments', (req, res) => {
             });
     });
     });
+    }
 
     // --- 7. Buscar o crear al cliente y agendar ---
     function continuarConCliente() {
@@ -2346,7 +2653,10 @@ app.post('/api/public/appointments', (req, res) => {
 
                 if (row) {
                     if (row.no_show_count >= CONFIG.STRIKES_PARA_BLOQUEO) {
-                        return res.status(403).json({ success: false, message: `Has sido bloqueado por no asistir a ${CONFIG.STRIKES_PARA_BLOQUEO} citas. Comunícate por WhatsApp para apelar.` });
+                        // Su ficha está bloqueada: sus datos de ahora también quedan en la lista
+                        return agregarAListaNegra({ telefono: p, correo: e, client_id: row.id, origen: 'contagio',
+                            motivo: 'Intentó reservar estando bloqueado' }, () =>
+                            res.status(403).json({ success: false, bloqueado: true, message: MENSAJE_BLOQUEADO }));
                     }
 
                     db.get(`SELECT COUNT(*) as count FROM appointments WHERE client_id = ? AND date = ? AND status NOT IN ('cancelada', 'no asistio')`,
@@ -2793,7 +3103,7 @@ app.get('/api/public/membership', (req, res) => {
 
 // Prueba piloto de la tarjeta de fidelización (kosbarberstudio.cl/pruebapiloto). Todo está en
 // src/fidelizacion.js, con su propia base: si ese archivo no está, la agenda funciona igual.
-try { require('./fidelizacion')({ app, db, CONFIG, SQL_MONTO, telefonoChile, nombrePropio, correoLimpio, fechaLocal, plantillaCorreo, filaCorreo, escaparHtmlCorreo, resend, CORREOS_ACTIVOS, CARPETA_PUBLICA }); } catch (e) { console.error('⚠️  Tarjeta de fidelización desactivada:', e.message); }
+try { require('./fidelizacion')({ app, db, CONFIG, SQL_MONTO, telefonoChile, nombrePropio, correoLimpio, claveCorreo, fechaLocal, plantillaCorreo, filaCorreo, escaparHtmlCorreo, resend, CORREOS_ACTIVOS, CARPETA_PUBLICA }); } catch (e) { console.error('⚠️  Tarjeta de fidelización desactivada:', e.message); }
 
 // =====================================================================
 //  RED DE SEGURIDAD

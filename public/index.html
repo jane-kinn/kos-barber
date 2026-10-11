@@ -476,6 +476,105 @@
             margin-bottom: 20px;
         }
 
+        /* Ventana para confirmar el correo con el código de 6 números */
+        #verificar-correo {
+            position: fixed;
+            inset: 0;
+            z-index: 300;
+            background: rgba(0, 0, 0, 0.78);
+            -webkit-backdrop-filter: blur(4px);
+            backdrop-filter: blur(4px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+        }
+
+        #verificar-correo.ver {
+            display: flex;
+        }
+
+        .vc-caja {
+            width: 100%;
+            max-width: 420px;
+            text-align: center;
+            margin: 0;
+        }
+
+        .vc-ico {
+            width: 52px;
+            height: 52px;
+            border-radius: 50%;
+            margin: 0 auto 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 49, 255, 0.12);
+            border: 1px solid var(--primary);
+            color: var(--primary);
+        }
+
+        .vc-ico svg {
+            width: 24px;
+            height: 24px;
+        }
+
+        .vc-caja h2 {
+            margin: 0 0 8px;
+            font-size: 1.25em;
+        }
+
+        .vc-texto {
+            color: var(--text-muted);
+            font-size: 0.88em;
+            line-height: 1.55;
+            margin: 0 0 6px;
+            word-break: break-word;
+        }
+
+        .vc-texto strong {
+            color: var(--text-light);
+        }
+
+        #vc-codigo {
+            text-align: center;
+            font-size: 1.7em;
+            letter-spacing: 10px;
+            font-weight: 700;
+            padding: 12px;
+        }
+
+        #vc-error {
+            color: var(--danger);
+            font-size: 0.84em;
+            margin: 10px 0 0;
+            min-height: 1.2em;
+        }
+
+        .vc-enlaces {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            margin-top: 14px;
+        }
+
+        .vc-enlaces button {
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            font-family: inherit;
+            font-size: 0.82em;
+            cursor: pointer;
+            padding: 6px 2px;
+            text-decoration: underline;
+        }
+
+        .vc-enlaces button:disabled {
+            opacity: 0.5;
+            cursor: default;
+            text-decoration: none;
+        }
+
         @media (max-width: 480px) {
             .barbers-grid {
                 grid-template-columns: 1fr;
@@ -574,6 +673,23 @@
 </head>
 
 <body>
+    <!-- Fuera del contenedor animado, para que la ventana fija se vea bien en el iPhone -->
+    <div id="verificar-correo" role="dialog" aria-modal="true" aria-labelledby="vc-titulo">
+        <div class="step-card vc-caja">
+            <div class="vc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg></div>
+            <h2 id="vc-titulo">Confirma tu correo</h2>
+            <p class="vc-texto" id="vc-texto">Te enviamos un código de 6 números.</p>
+            <p class="vc-texto" style="font-size:0.78em;">Si no aparece, revisa la carpeta de spam o promociones.</p>
+            <input type="text" id="vc-codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Código de 6 números">
+            <p id="vc-error"></p>
+            <button type="button" class="btn-confirm" id="vc-confirmar">Confirmar y reservar</button>
+            <div class="vc-enlaces">
+                <button type="button" id="vc-cambiar">Cambiar correo</button>
+                <button type="button" id="vc-reenviar">Reenviar código</button>
+            </div>
+        </div>
+    </div>
+
 
     <!-- Pantalla que aparece si la agenda online está fuera de servicio -->
     <div id="agenda-suspendida">
@@ -1020,11 +1136,62 @@
                 client_message: document.getElementById('pub-message').value.trim()
             };
 
-            const btn = document.getElementById('btn-submit'); btn.disabled = true; btn.innerText = 'Reservando...';
-            const res = await fetch('/api/public/appointments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-            const responseData = await res.json();
+            await enviarReserva(data);
+        });
+
+        // ===== Correo verificado: el celular recuerda el permiso de cada correo 90 días =====
+        const CLAVE_VERIFICADOS = 'kos_correos_verificados';
+        function leerVerificados() {
+            try { return JSON.parse(localStorage.getItem(CLAVE_VERIFICADOS) || '{}') || {}; } catch (e) { return {}; }
+        }
+        function tokenDeCorreo(correo) {
+            const v = leerVerificados()[limpiarCorreo(correo)];
+            return v && v.hasta > Date.now() ? v.token : '';
+        }
+        function guardarTokenDeCorreo(correo, token) {
+            try {
+                const v = leerVerificados();
+                v[limpiarCorreo(correo)] = { token, hasta: Date.now() + 89 * 24 * 60 * 60 * 1000 };
+                localStorage.setItem(CLAVE_VERIFICADOS, JSON.stringify(v));
+            } catch (e) { /* storage bloqueado: se pedirá el código la próxima vez */ }
+        }
+
+        let reservaPendiente = null;
+        function botonReservar(ocupado) {
+            const btn = document.getElementById('btn-submit');
+            btn.disabled = ocupado; btn.innerText = ocupado ? 'Reservando...' : 'Confirmar mi Cita';
+        }
+
+        function mostrarError(mensaje) {
+            cerrarVerificacion();
+            document.getElementById('public-booking-form').style.display = 'none';
+            document.getElementById('bottom-banner').style.display = 'none';
+            document.getElementById('error-msg-text').innerText = mensaje || 'Ocurrió un error al procesar tu solicitud.';
+            document.getElementById('error-msg').style.display = 'block';
+            window.scrollTo(0, 0);
+        }
+
+        async function enviarReserva(data) {
+            botonReservar(true);
+            data.email_token = tokenDeCorreo(data.client_email);
+            let responseData = {};
+            try {
+                const res = await fetch('/api/public/appointments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+                responseData = await res.json();
+            } catch (e) {
+                botonReservar(false);
+                return alert('Sin conexión. Revisa tu internet e inténtalo de nuevo.');
+            }
+
+            if (responseData.verificar_correo) {
+                // Falta confirmar el correo: se pide el código y luego se reserva sola
+                reservaPendiente = data;
+                botonReservar(false);
+                return pedirCodigo(data.client_email, data.client_phone);
+            }
 
             if (responseData.success) {
+                cerrarVerificacion();
                 // V4: Recordar / olvidar datos del cliente según checkbox
                 try {
                     const rememberCli = document.getElementById('remember-client');
@@ -1044,12 +1211,91 @@
                 document.getElementById('success-msg').style.display = 'block'; window.scrollTo(0, 0);
             } else {
                 // === V4.0: Manejo visual de errores y bloqueos ===
-                document.getElementById('public-booking-form').style.display = 'none';
-                document.getElementById('bottom-banner').style.display = 'none';
-                document.getElementById('error-msg-text').innerText = responseData.message || 'Ocurrió un error al procesar tu solicitud.';
-                document.getElementById('error-msg').style.display = 'block';
-                window.scrollTo(0, 0);
+                mostrarError(responseData.message);
             }
+        }
+
+        // ===== Ventana del código =====
+        let esperaReenvio = null;
+        function cerrarVerificacion() {
+            document.getElementById('verificar-correo').classList.remove('ver');
+            document.body.style.overflow = '';
+            clearInterval(esperaReenvio);
+        }
+        function contarReenvio() {
+            const b = document.getElementById('vc-reenviar');
+            let s = 45;
+            clearInterval(esperaReenvio);
+            b.disabled = true; b.innerText = `Reenviar código (${s})`;
+            esperaReenvio = setInterval(() => {
+                s--;
+                if (s <= 0) { clearInterval(esperaReenvio); b.disabled = false; b.innerText = 'Reenviar código'; }
+                else b.innerText = `Reenviar código (${s})`;
+            }, 1000);
+        }
+
+        async function pedirCodigo(correo, telefono) {
+            const caja = document.getElementById('verificar-correo');
+            const error = document.getElementById('vc-error');
+            error.innerText = '';
+            let r = {};
+            try {
+                const res = await fetch('/api/public/correo/codigo', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: correo, phone: telefono }) });
+                r = await res.json();
+            } catch (e) { r = { message: 'Sin conexión. Revisa tu internet e inténtalo de nuevo.' }; }
+            if (r.bloqueado) return mostrarError(r.message);
+            // Si ya se le había mandado uno hace segundos, se abre la ventana para que use ese
+            if (!r.success && !r.ya_enviado && !caja.classList.contains('ver')) {
+                // No se pudo mandar (correo temporal, mal escrito...): se avisa en el formulario
+                alert(r.message || 'No pudimos enviar el código. Revisa tu correo.');
+                document.getElementById('pub-email').focus();
+                return;
+            }
+            const texto = document.getElementById('vc-texto');
+            texto.innerHTML = 'Te enviamos un código de 6 números a <strong></strong>. Escríbelo aquí para confirmar tu hora.';
+            texto.querySelector('strong').textContent = limpiarCorreo(correo);
+            if (!r.success) error.innerText = r.message || 'No pudimos enviar el código.';
+            caja.classList.add('ver');
+            document.body.style.overflow = 'hidden';
+            if (r.success) contarReenvio();
+            const campo = document.getElementById('vc-codigo');
+            campo.value = '';
+            setTimeout(() => campo.focus(), 50);
+        }
+
+        document.getElementById('vc-codigo').addEventListener('input', (e) => {
+            e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6);
+            if (e.target.value.length === 6) document.getElementById('vc-confirmar').click();
+        });
+        document.getElementById('vc-confirmar').addEventListener('click', async () => {
+            if (!reservaPendiente) return cerrarVerificacion();
+            const codigo = document.getElementById('vc-codigo').value;
+            const error = document.getElementById('vc-error');
+            if (codigo.length !== 6) { error.innerText = 'Escribe los 6 números del código.'; return; }
+            const boton = document.getElementById('vc-confirmar');
+            boton.disabled = true; boton.innerText = 'Confirmando...';
+            let r = {};
+            try {
+                const res = await fetch('/api/public/correo/verificar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: reservaPendiente.client_email, codigo }) });
+                r = await res.json();
+            } catch (e) { r = { message: 'Sin conexión. Inténtalo de nuevo.' }; }
+            boton.disabled = false; boton.innerText = 'Confirmar y reservar';
+            if (!r.success || !r.token) { error.innerText = r.message || 'No se pudo confirmar.'; return; }
+            guardarTokenDeCorreo(reservaPendiente.client_email, r.token);
+            boton.disabled = true; boton.innerText = 'Reservando...';
+            await enviarReserva(reservaPendiente);
+            boton.disabled = false; boton.innerText = 'Confirmar y reservar';
+        });
+        document.getElementById('vc-reenviar').addEventListener('click', () => {
+            if (reservaPendiente) pedirCodigo(reservaPendiente.client_email, reservaPendiente.client_phone);
+        });
+        document.getElementById('vc-cambiar').addEventListener('click', () => {
+            cerrarVerificacion();
+            reservaPendiente = null;
+            const campo = document.getElementById('pub-email');
+            campo.focus(); campo.select();
         });
 
         // ===== V4: Prefill de datos del cliente recordados =====

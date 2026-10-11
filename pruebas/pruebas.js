@@ -98,7 +98,8 @@ async function api(metodo, ruta, cuerpo, token) {
   const sigueViva = await api('GET', '/api/appointments', null, T);
   check('la agenda sigue cargando después del intento', sigueViva.status === 200 && Array.isArray(sigueViva.d));
 
-  const xss = await api('POST', '/api/public/appointments', { barber_id: bar.d.id, service_ids: String(srv.d.id), date: LUNES, time: '11:00', duration: 15, client_name: '<img src=x onerror=alert(1)>', client_phone: '+56922223333', client_email: 'x@x.cl' });
+  const tokX = await require('./verificar-correo')(BASE, 'x@x.cl');
+  const xss = await api('POST', '/api/public/appointments', { barber_id: bar.d.id, service_ids: String(srv.d.id), date: LUNES, time: '11:00', duration: 15, client_name: '<img src=x onerror=alert(1)>', client_phone: '+56922223333', client_email: 'x@x.cl', email_token: tokX });
   check('acepta la reserva legítima', xss.status === 200, JSON.stringify(xss.d).slice(0, 90));
   const clientes = await api('GET', '/api/clients', null, T);
   const guardado = (clientes.d || []).find(c => String(c.phone) === '+569 2222 3333');
