@@ -305,6 +305,16 @@ revisar)
         info ""
         info "### Diagnóstico de correos (solo lectura)"
         remoto "cd kos-barber/src && node -" < .github/scripts/diagnostico-correos.js | tee -a "$RESUMEN"
+        # Los registros públicos del dominio que miran Gmail, iCloud, etc. para
+        # aceptar o rechazar un correo (se consultan desde GitHub, no del servidor)
+        info ""
+        info "#### Registros públicos del dominio (los que revisan los correos que reciben)"
+        dominio="${URL_PUBLICA#https://}"
+        for consulta in "$dominio TXT" "_dmarc.$dominio TXT" "resend._domainkey.$dominio TXT" "send.$dominio TXT" "send.$dominio MX"; do
+            read -r nombre tipo <<< "$consulta"
+            r=$(dig +short "$tipo" "$nombre" 2>/dev/null | cut -c1-140 | tr '\n' ' ')
+            info "- $nombre ($tipo): ${r:-(no existe)}"
+        done
         info ""
         info "Revisión terminada. No se cambió nada en el servidor."
         exit 0
