@@ -14,7 +14,7 @@
     <link rel="icon" href="/assets/img/favicon.png">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!--
-        Tarjeta de fidelización K-OS (prueba piloto). Página separada de la agenda:
+        Tarjeta de fidelización K-OS (kosbarberstudio.cl/tarjetakos). Página separada de la agenda:
         todo lo que necesita está en este archivo y en src/fidelizacion.js.
     -->
     <style>
@@ -311,7 +311,7 @@
 
         <div id="vista-error" class="caja oculto">
             <p class="texto-suave centro" id="error-texto"></p>
-            <a class="boton" href="/pruebapiloto" id="error-crear">Crear mi tarjeta</a>
+            <a class="boton" href="/tarjetakos" id="error-crear">Crear mi tarjeta</a>
         </div>
     </div>
 
@@ -341,8 +341,11 @@
         const instalada = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
         const params = new URLSearchParams(location.search);
-        const tokenRuta = (location.pathname.match(/\/pruebapiloto\/t\/([A-Za-z0-9_-]{20,64})/) || [])[1];
-        const barberoQr = (params.get('barbero') || '').replace(/\D/g, '').slice(0, 9);
+        const tokenRuta = (location.pathname.match(/\/tarjetakos\/t\/([A-Za-z0-9_-]{20,64})/) || [])[1];
+        // QR personal del barbero: /tarjetakos/kevin (o ?barbero=3, el formato de la prueba piloto)
+        const barberoRuta = (location.pathname.match(/^\/tarjetakos\/([a-z0-9-]{1,60})\/?$/) || [])[1];
+        const barberoQr = ((barberoRuta && barberoRuta !== 't') ? barberoRuta : (params.get('barbero') || ''))
+            .toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 60);
 
         function fechaBonita(iso) {
             if (!iso) return '';
@@ -412,7 +415,7 @@
                 const r = await res.json().catch(() => ({}));
                 if (r.success && r.token) {
                     guardar(r.token);
-                    location.replace('/pruebapiloto/t/' + r.token);
+                    location.replace('/tarjetakos/t/' + r.token);
                     return;
                 }
                 error.textContent = r.error || 'No se pudo crear la tarjeta. Inténtalo de nuevo.';
@@ -535,7 +538,7 @@
 
         $('t-compartir').addEventListener('click', async () => {
             if (!tarjeta) return;
-            const enlace = `${location.origin}/pruebapiloto?ref=${encodeURIComponent(tarjeta.codigo)}`;
+            const enlace = `${location.origin}/tarjetakos?ref=${encodeURIComponent(tarjeta.codigo)}`;
             const texto = `Te invito a ${tarjeta.local}. Saca tu tarjeta de sellos con mi código ${tarjeta.codigo}: ${enlace}`;
             if (navigator.share) {
                 try { await navigator.share({ title: 'Tarjeta K-OS', text: texto }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
@@ -559,7 +562,7 @@
         $('t-otra').addEventListener('click', () => {
             if (!confirm('¿Usar otra tarjeta en este celular? Esta seguirá existiendo; solo se deja de mostrar aquí.')) return;
             guardar(null);
-            location.href = '/pruebapiloto';
+            location.href = '/tarjetakos';
         });
 
         // ---------------- Inicio ----------------
@@ -579,7 +582,7 @@
                 return;
             }
             const guardado = leer();
-            if (guardado && !params.get('ref')) { location.replace('/pruebapiloto/t/' + guardado); return; }
+            if (guardado && !params.get('ref')) { location.replace('/tarjetakos/t/' + guardado); return; }
             abrirInscripcion();
         })();
     </script>

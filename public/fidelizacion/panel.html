@@ -3,16 +3,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Tarjeta K-OS · Control</title>
+    <title>Tarjetas de Fidelidad · K-OS</title>
     <meta name="theme-color" content="#0b0b0d">
     <link rel="icon" href="/assets/img/favicon.png">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="/fidelizacion/qrcode.js"></script>
     <!--
-        Página de control de la tarjeta de fidelización (prueba piloto).
-        Usa la misma sesión del panel (/administracion). Separada de la agenda:
-        todo está en este archivo, cliente.html y src/fidelizacion.js.
+        Tarjetas de fidelidad del equipo. Se muestra dentro de la administración
+        (pestaña "Tarjetas de Fidelidad" / "Mi Tarjeta de Fidelidad"), con la misma
+        sesión del panel. Todo está en este archivo, cliente.html y src/fidelizacion.js.
     -->
+    <script>
+        // Dentro del panel de administración no se repite el logo ni el botón de volver
+        if (window.self !== window.top) document.documentElement.classList.add('embebido');
+    </script>
     <style>
         :root {
             --fondo: #0b0b0d; --panel: #151518; --panel-2: #1b1b20; --borde: #2a2a30;
@@ -34,7 +38,6 @@
         .marca div { border-left: 1px solid var(--borde); padding-left: 12px; }
         .marca strong { display: block; font-size: 0.98em; }
         .marca small { color: var(--suave); font-size: 0.74em; }
-        .etiqueta-piloto { background: rgba(232, 196, 106, 0.14); color: var(--oro); border: 1px solid rgba(232, 196, 106, 0.4); border-radius: 99px; padding: 2px 9px; font-size: 0.68em; font-weight: 600; letter-spacing: .5px; margin-left: 6px; }
         .usuario { display: flex; align-items: center; gap: 10px; font-size: 0.8em; color: var(--suave); }
         a.volver, .btn {
             display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 11px;
@@ -148,19 +151,13 @@
         .login { max-width: 380px; margin: 40px auto; }
         .login img { display: block; width: 120px; margin: 0 auto 20px; }
 
-        /* Afiche para imprimir */
-        #afiche { display: none; }
-        @media print {
-            body { background: #fff !important; color: #000; }
-            .contenedor, .ventana, .aviso-flotante { display: none !important; }
-            #afiche { display: flex !important; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-height: 95vh; font-family: 'Poppins', sans-serif; }
-            #afiche img.logo-afiche { width: 220px; filter: invert(1); margin-bottom: 26px; }
-            #afiche h1 { font-size: 34px; margin: 0 0 8px; }
-            #afiche p { font-size: 19px; margin: 0 0 26px; color: #333; }
-            #afiche .qr-afiche { width: 330px; }
-            #afiche .qr-afiche svg { width: 100%; height: auto; }
-            #afiche small { margin-top: 18px; font-size: 14px; color: #555; }
-        }
+        /* Dentro del panel de administración: sin logo propio ni botón de volver,
+           y con el fondo del panel */
+        html.embebido body { background: transparent; }
+        html.embebido .contenedor { max-width: none; padding: 4px 2px 40px; }
+        html.embebido .marca img, html.embebido .marca div { border: none; padding-left: 0; }
+        html.embebido .marca img, html.embebido .usuario { display: none; }
+        html.embebido .marca strong { font-size: 1.15em; }
         @media (max-width: 560px) {
             .dos-col, .datos { grid-template-columns: 1fr; }
             .marca img { width: 74px; }
@@ -192,7 +189,7 @@
             <header>
                 <div class="marca">
                     <img src="/assets/img/logo.png" alt="K-OS">
-                    <div><strong>Tarjeta K-OS <span class="etiqueta-piloto">PRUEBA PILOTO</span></strong><small id="programa-texto"></small></div>
+                    <div><strong id="titulo-panel">Tarjetas de Fidelidad</strong><small id="programa-texto"></small></div>
                 </div>
                 <div class="usuario">
                     <span id="usuario-nombre"></span>
@@ -344,15 +341,6 @@
     <!-- Ficha de un cliente -->
     <div class="ventana oculto" id="ventana-ficha">
         <div class="caja" id="ficha"></div>
-    </div>
-
-    <!-- Afiche que se imprime -->
-    <div id="afiche">
-        <img src="/assets/img/logo.png" alt="K-OS" class="logo-afiche">
-        <h1 id="afiche-titulo">Saca tu tarjeta K-OS</h1>
-        <p id="afiche-programa"></p>
-        <div class="qr-afiche" id="afiche-qr"></div>
-        <small>Escanea con la cámara de tu celular</small>
     </div>
 
     <script>
@@ -749,11 +737,30 @@
             programaLocal = r.programa;
         }
         let programaLocal = '';
+        // El afiche se arma en una ventana aparte y se imprime desde ahí: dentro del
+        // panel de administración, imprimir directo sacaría toda la página.
         function imprimirAfiche(titulo, programa, enlace) {
-            $('afiche-titulo').textContent = titulo;
-            $('afiche-programa').textContent = programa;
-            $('afiche-qr').innerHTML = qrSvg(enlace, 10);
-            window.print();
+            const w = window.open('', '_blank');
+            if (!w) return avisar('Permite las ventanas emergentes para imprimir el afiche.');
+            w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1"><title>${escaparHTML(titulo)}</title>
+                <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+                <style>
+                    body { margin: 0; padding: 24px; box-sizing: border-box; min-height: 95vh; background: #fff; color: #000;
+                        font-family: 'Poppins', sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+                    img { width: 220px; filter: invert(1); margin-bottom: 26px; }
+                    h1 { font-size: 34px; margin: 0 0 8px; }
+                    p { font-size: 19px; margin: 0 0 26px; color: #333; max-width: 560px; }
+                    .qr { width: 330px; max-width: 80vw; } .qr svg { width: 100%; height: auto; display: block; }
+                    small { margin-top: 18px; font-size: 14px; color: #555; }
+                </style></head><body>
+                <img src="${location.origin}/assets/img/logo.png" alt="K-OS">
+                <h1>${escaparHTML(titulo)}</h1><p>${escaparHTML(programa)}</p>
+                <div class="qr">${qrSvg(enlace, 10)}</div>
+                <small>Escanea con la cámara de tu celular</small>
+                <script>window.onload = function () { setTimeout(function () { window.print(); }, 400); };<\/script>
+                </body></html>`);
+            w.document.close();
         }
         $('imprimir-afiche').addEventListener('click', () => imprimirAfiche('Saca tu tarjeta K-OS', programaLocal, enlaceInscripcion));
 
@@ -834,6 +841,8 @@
             $('vista-login').classList.add('oculto');
             $('vista-control').classList.remove('oculto');
             $('usuario-nombre').textContent = v.display_name || v.username || '';
+            $('titulo-panel').textContent = esAdmin() ? 'Tarjetas de Fidelidad' : 'Mi Tarjeta de Fidelidad';
+            document.title = $('titulo-panel').textContent + ' · K-OS';
             document.querySelectorAll('.solo-admin').forEach(e => e.classList.toggle('oculto', !esAdmin()));
             if (!esAdmin()) $('beneficios-ayuda').textContent = 'Los premios que entregaste en tus citas este mes. Los de tus tarjetas los pagas tú; los de las tarjetas de la barbería, el local.';
             const p = await fetch('/api/public/fidelizacion/programa').then(x => x.json()).catch(() => ({}));

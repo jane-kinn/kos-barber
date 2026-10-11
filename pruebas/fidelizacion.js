@@ -60,12 +60,20 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     const tarjetaDe = async (token) => (await publico('GET', '/api/public/fidelizacion/tarjeta/' + token)).d;
 
     console.log('\n=== 1. LAS PÁGINAS EXISTEN Y LA AGENDA SIGUE IGUAL ===');
-    const pag = await fetch(BASE + '/pruebapiloto');
+    const pag = await fetch(BASE + '/tarjetakos');
     const html = await pag.text();
-    ver('kosbarberstudio.cl/pruebapiloto abre la página del cliente', pag.status === 200 && html.includes('Tu tarjeta K-OS'));
+    ver('kosbarberstudio.cl/tarjetakos abre la página del cliente', pag.status === 200 && html.includes('Tu tarjeta K-OS'));
     ver('sin tarjeta no lleva el manifiesto de instalación', !html.includes('__MANIFIESTO__') && !html.includes('rel="manifest"'));
-    const pan = await fetch(BASE + '/pruebapiloto/panel');
-    ver('la página de control abre', pan.status === 200 && (await pan.text()).includes('PRUEBA PILOTO'));
+    const pan = await fetch(BASE + '/administracion/tarjetas');
+    const panHtml = await pan.text();
+    ver('el panel de las tarjetas abre dentro de la administración, ya sin "prueba piloto"',
+        pan.status === 200 && panHtml.includes('Tarjetas de Fidelidad') && !/prueba piloto/i.test(panHtml));
+    // Las direcciones de la prueba piloto llevan a las nuevas (el panel viejo ya no existe)
+    const sinSeguir = (ruta) => fetch(BASE + ruta, { redirect: 'manual' });
+    const r1 = await sinSeguir('/pruebapiloto?ref=CARLOS10');
+    ver('/pruebapiloto lleva a /tarjetakos (con su código de invitación)', r1.status === 301 && r1.headers.get('location') === '/tarjetakos?ref=CARLOS10', r1.status + ' ' + r1.headers.get('location'));
+    ver('el panel viejo /pruebapiloto/panel ya no existe', (await sinSeguir('/pruebapiloto/panel')).status === 404);
+    ver('una dirección rara bajo /pruebapiloto no lleva a ningún lado', (await sinSeguir('/pruebapiloto/t/<script>')).status === 404);
     ver('la agenda sigue abriendo', (await fetch(BASE + '/agenda')).status === 200 && (await fetch(BASE + '/administracion')).status === 200);
     const prog = (await publico('GET', '/api/public/fidelizacion/programa')).d;
     ver('el programa parte en "5 cortes y el 6º gratis"', prog && prog.programa === 'Junta 5 cortes y el 6º va gratis', prog && prog.programa);
@@ -84,17 +92,21 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     const tokCarlos = ins.d.token;
     await esperar(300);
     let correos = await buzon();
-    ver('le llega su tarjeta por correo', correos.length === 1 && correos[0].to === 'carlos@correo.cl' && correos[0].html.includes('/pruebapiloto/t/' + tokCarlos),
+    ver('le llega su tarjeta por correo', correos.length === 1 && correos[0].to === 'carlos@correo.cl' && correos[0].html.includes('/tarjetakos/t/' + tokCarlos),
         JSON.stringify(correos.map(c => c.to)));
     let tc = await tarjetaDe(tokCarlos);
     ver('el nombre queda con mayúsculas', tc.tarjeta.nombre === 'Carlos Muñoz', tc.tarjeta.nombre);
     ver('su código parte con su nombre', /^CARLOS\d{2}$/.test(tc.tarjeta.codigo), tc.tarjeta.codigo);
     ver('la tarjeta pública no muestra su teléfono ni el correo completo',
         !JSON.stringify(tc).includes('1111') && !JSON.stringify(tc).includes('carlos@correo.cl'), JSON.stringify(tc.tarjeta));
-    const pagT = await (await fetch(BASE + '/pruebapiloto/t/' + tokCarlos)).text();
-    ver('su enlace trae el manifiesto para guardarla en inicio', pagT.includes(`/pruebapiloto/manifiesto/${tokCarlos}.json`));
-    const man = await j(await fetch(`${BASE}/pruebapiloto/manifiesto/${tokCarlos}.json`));
-    ver('al abrirla desde inicio abre SU tarjeta', man && man.start_url === '/pruebapiloto/t/' + tokCarlos, man && man.start_url);
+    const pagT = await (await fetch(BASE + '/tarjetakos/t/' + tokCarlos)).text();
+    ver('su enlace trae el manifiesto para guardarla en inicio', pagT.includes(`/tarjetakos/manifiesto/${tokCarlos}.json`));
+    const man = await j(await fetch(`${BASE}/tarjetakos/manifiesto/${tokCarlos}.json`));
+    ver('al abrirla desde inicio abre SU tarjeta', man && man.start_url === '/tarjetakos/t/' + tokCarlos, man && man.start_url);
+    const vieja = await fetch(`${BASE}/pruebapiloto/t/${tokCarlos}`, { redirect: 'manual' });
+    ver('el enlace viejo de su tarjeta (guardado en el celular) lleva a la nueva', vieja.status === 301 && vieja.headers.get('location') === '/tarjetakos/t/' + tokCarlos);
+    const manViejo = await fetch(`${BASE}/pruebapiloto/manifiesto/${tokCarlos}.json`, { redirect: 'manual' });
+    ver('y el de la app guardada en inicio también', manViejo.status === 301 && manViejo.headers.get('location') === `/tarjetakos/manifiesto/${tokCarlos}.json`);
 
     await vaciarBuzon();
     const dup = await publico('POST', '/api/public/fidelizacion/inscribir', { nombre: 'Otro', telefono: '+56 9 1111 2222' });
@@ -228,7 +240,7 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     const res = (await admin('GET', '/api/fidelizacion/resumen')).d;
     ver('cuenta 4 inscritos', res.numeros.inscritos === 4, res.numeros.inscritos);
     ver('cuenta los referidos (2 invitados, 1 vino)', res.numeros.referidos_invitados === 2 && res.numeros.referidos_efectivos === 1, JSON.stringify(res.numeros));
-    ver('trae el enlace para el afiche del mesón', /\/pruebapiloto$/.test(res.enlace_inscripcion), res.enlace_inscripcion);
+    ver('trae el enlace para el afiche del mesón', /\/tarjetakos$/.test(res.enlace_inscripcion), res.enlace_inscripcion);
 
     console.log('\n=== 9. RECORDATORIOS POR CORREO ===');
     const prev = (await admin('POST', '/api/fidelizacion/avisos', {})).d;
@@ -335,10 +347,22 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     const okK = (await kevin('POST', '/api/fidelizacion/canjear', { tarjeta_id: idTomas, cita_id: conK.id })).d;
     ver('con Kevin sí: la cera, y la paga Kevin', okK.success && okK.premio === 'Cera para el pelo' && okK.paga === 'barbero' && okK.monto === 8000, JSON.stringify(okK));
 
-    // c) QR personal de un barbero
+    // c) QR personal de un barbero: kosbarberstudio.cl/tarjetakos/gabriel
+    const listaQr = (await gabriel('GET', '/api/fidelizacion/premios')).d.premios;
+    const qrG = listaQr.find(p => p.barbero === 'Gabriel');
+    ver('el QR de cada barbero lleva su nombre (/tarjetakos/gabriel)', qrG && /\/tarjetakos\/gabriel$/.test(qrG.enlace), qrG && qrG.enlace);
+    ver('esa página abre la inscripción', (await fetch(BASE + '/tarjetakos/gabriel')).status === 200);
+    const progPorNombre = (await publico('GET', '/api/public/fidelizacion/programa?barbero=gabriel')).d;
+    ver('y muestra la tarjeta con Gabriel', progPorNombre.barbero === 'Gabriel', JSON.stringify(progPorNombre));
+    const otroKevin = (await admin('POST', '/api/barbers', { name: 'Kevin Rojas', specialty: 'F', schedule: '', contract_type: String(porcentaje.id), username: 'kevinr', password: 'clave123' })).d;
+    const listaQr2 = (await admin('GET', '/api/fidelizacion/premios')).d.premios;
+    ver('si llega otro Kevin, el QR del primero no cambia y el nuevo usa su nombre completo',
+        listaQr2.find(p => p.barber_id === b1.id).slug === 'kevin' && listaQr2.find(p => p.barber_id === otroKevin.id).slug === 'kevin-rojas',
+        JSON.stringify(listaQr2.map(p => p.slug)));
+    await admin('DELETE', `/api/barbers/${otroKevin.id}`);
     const progG = (await publico('GET', `/api/public/fidelizacion/programa?barbero=${b2.id}`)).d;
     ver('el QR de Gabriel muestra su tarjeta y su premio', progG.barbero === 'Gabriel' && progG.programa === 'Junta 5 cortes con Gabriel y el 6º va con 20% de descuento', JSON.stringify(progG));
-    const vale = await inscribir({ nombre: 'Valentina', telefono: '921213434', barbero: b2.id }, 10);
+    const vale = await inscribir({ nombre: 'Valentina', telefono: '921213434', barbero: 'gabriel' }, 10);
     ver('se inscribe con el QR de Gabriel', vale.success && vale.con_barbero, JSON.stringify(vale));
     const cliVale = (await admin('POST', '/api/clients', { name: 'Valentina', phone: '921213434', email: '' })).d;
     await cita(cliVale.id, dia(-8), 'atendida', b1.id);

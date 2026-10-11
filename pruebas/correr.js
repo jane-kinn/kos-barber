@@ -32,7 +32,7 @@ const PRUEBAS = [
     { nombre: 'dias',    puerto: 4074, que: 'Arriendo: día y monto propio por barbero' },
     { nombre: 'correos', puerto: 4075, que: 'Correos al agendar y al reagendar' },
     { nombre: 'extra',   puerto: 4076, que: 'Monto extra en la silla y comisión' },
-    { nombre: 'fidelizacion', puerto: 4077, que: 'Tarjeta de fidelización (prueba piloto)' },
+    { nombre: 'fidelizacion', puerto: 4077, que: 'Tarjeta de fidelización' },
     { nombre: 'seguridad', puerto: 4078, que: 'Código al correo, lista negra estricta, bloqueo desde la cita' },
 ];
 

@@ -251,8 +251,8 @@ comprobar() {
         # Si se subió la tarjeta de fidelización, su página también tiene que responder
         if [[ " ${LISTA[*]} " == *" src/fidelizacion.js "* ]]; then
             local c
-            c=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 25 "$URL_PUBLICA/pruebapiloto" || echo 000)
-            info "- $URL_PUBLICA/pruebapiloto responde $c"
+            c=$(curl -s -o /dev/null -w '%{http_code}' -L --max-time 25 "$URL_PUBLICA/tarjetakos" || echo 000)
+            info "- $URL_PUBLICA/tarjetakos responde $c"
             [ "$c" = 200 ] || bien=1
         fi
         for f in "${LISTA[@]}"; do

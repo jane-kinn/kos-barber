@@ -1,13 +1,17 @@
 // =====================================================================
-//  K-OS BARBER STUDIO — TARJETA DE FIDELIZACIÓN (PRUEBA PILOTO)
+//  K-OS BARBER STUDIO — TARJETA DE FIDELIZACIÓN
 //  ---------------------------------------------------------------
 //  Tarjeta de sellos para los clientes: cada corte atendido suma un sello y,
 //  al juntar los necesarios, el siguiente corte tiene un premio. Cada barbero
 //  elige su premio (corte gratis, % de descuento o un producto con su valor).
 //
-//    kosbarberstudio.cl/pruebapiloto           inscripción y tarjeta del cliente
-//    kosbarberstudio.cl/pruebapiloto/t/XXXX    la tarjeta de un cliente (su enlace)
-//    kosbarberstudio.cl/pruebapiloto/panel     página para barberos y administración
+//    kosbarberstudio.cl/tarjetakos             inscripción (QR general del local)
+//    kosbarberstudio.cl/tarjetakos/kevin       inscripción con el QR personal de un barbero
+//    kosbarberstudio.cl/tarjetakos/t/XXXX      la tarjeta de un cliente (su enlace)
+//    kosbarberstudio.cl/administracion         el equipo la maneja en la pestaña
+//                                              "Tarjetas de Fidelidad" (va a /administracion/tarjetas)
+//  Las direcciones de la prueba piloto (/pruebapiloto...) llevan a las nuevas,
+//  para que los clientes que ya tenían su tarjeta guardada no la pierdan.
 //
 //  SEPARADO DE LA AGENDA A PROPÓSITO:
 //   - Tiene su propia base de datos: src/fidelizacion.sqlite
@@ -61,7 +65,9 @@ module.exports = function iniciarFidelizacion(h) {
     // Correo normalizado igual que la lista negra de la agenda (Gmail sin puntos ni "+algo")
     const claveCorreo = h.claveCorreo || ((c) => correoLimpio(c));
 
-    const RUTA = '/pruebapiloto';
+    const RUTA = '/tarjetakos';
+    const RUTA_VIEJA = '/pruebapiloto';                                    // la de la prueba piloto
+    const RUTA_PANEL = (CONFIG.RUTA_ADMIN || '/administracion') + '/tarjetas'; // va dentro del panel
     const CARPETA = path.join(CARPETA_PUBLICA, 'fidelizacion');
     const fdb = new sqlite3.Database(path.join(__dirname, 'fidelizacion.sqlite'));
 
@@ -233,9 +239,22 @@ module.exports = function iniciarFidelizacion(h) {
         const nombres = new Map(barberos.map(b => [b.id, b.name]));
         const activos = new Set(barberos.filter(b => b.status !== 'inactivo').map(b => b.id));
         const de = (barberId) => porBarbero.get(Number(barberId)) || defecto;
+        // El nombre del enlace de cada barbero. Tiene que ser ESTABLE: un QR impreso
+        // no puede dejar de funcionar porque llegó otro barbero con el mismo nombre.
+        // Por eso el primer nombre es del barbero más antiguo que lo tiene; a los
+        // siguientes se les pone el nombre completo (y el número si aun así se repite).
+        const primero = new Map(), slugs = new Map(), usados = new Set();
+        barberos.forEach(b => { const k = aSlug(String(b.name).split(' ')[0]); if (k && !primero.has(k)) primero.set(k, b.id); });
+        barberos.forEach(b => {
+            const corto = aSlug(String(b.name).split(' ')[0]);
+            let slug = corto && primero.get(corto) === b.id ? corto : aSlug(b.name);
+            if (!slug || usados.has(slug) || primero.has(slug) && primero.get(slug) !== b.id) slug = `${slug || 'barbero'}-${b.id}`;
+            usados.add(slug);
+            slugs.set(b.id, slug);
+        });
         const lista = barberos.filter(b => activos.has(b.id)).map(b => ({ barber_id: b.id, barbero: b.name, ...de(b.id), descripcion: describirPremio(de(b.id)),
-            enlace: enlaceBarbero(b.id) }));
-        return { defecto, de, lista, nombres, activos };
+            slug: slugs.get(b.id), enlace: enlaceBarbero(slugs.get(b.id)) }));
+        return { defecto, de, lista, nombres, activos, slugs };
     }
 
     // "Junta 5 cortes y el 6º va gratis" / "Junta 5 cortes con Kevin y con el 6º te llevas: Cera"
@@ -253,7 +272,10 @@ module.exports = function iniciarFidelizacion(h) {
     const correoValido = (c) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(c || ''));
     const tokenValido = (t) => /^[A-Za-z0-9_-]{20,64}$/.test(String(t || ''));
     const enlaceTarjeta = (t) => `${CONFIG.URL_PUBLICA}${RUTA}/t/${t.token}`;
-    const enlaceBarbero = (barberId) => `${CONFIG.URL_PUBLICA}${RUTA}?barbero=${barberId}`;   // su QR personal
+    // El QR personal de cada barbero lleva su nombre: /tarjetakos/kevin
+    const enlaceBarbero = (slug) => `${CONFIG.URL_PUBLICA}${RUTA}/${slug}`;
+    const aSlug = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
     const nuevoToken = () => crypto.randomBytes(18).toString('base64url');
     const ocultarTelefono = (t) => String(t || '').replace(/\d(?=(?:\D*\d){4})/g, '•');
     const ocultarCorreo = (c) => { const [u, d] = String(c || '').split('@'); return d ? `${u.slice(0, 2)}•••@${d}` : ''; };
@@ -697,7 +719,19 @@ module.exports = function iniciarFidelizacion(h) {
 
     app.get(RUTA, pagina('cliente.html', conManifiesto));
     app.get(RUTA + '/t/:token', pagina('cliente.html', conManifiesto));
-    app.get(RUTA + '/panel', pagina('panel.html'));
+    // El panel del equipo va dentro de la administración (pestaña "Tarjetas de Fidelidad")
+    app.get(RUTA_PANEL, pagina('panel.html'));
+
+    // Las direcciones de la prueba piloto llevan a las nuevas: así no pierde su
+    // tarjeta el cliente que la guardó en el celular o abre el correo antiguo.
+    // El panel viejo (/pruebapiloto/panel) ya no existe.
+    const consulta = (req) => { const i = req.originalUrl.indexOf('?'); return i >= 0 ? req.originalUrl.slice(i) : ''; };
+    app.get(RUTA_VIEJA, (req, res) => res.redirect(301, RUTA + consulta(req)));
+    app.get(RUTA_VIEJA + '/t/:token', (req, res) => tokenValido(req.params.token)
+        ? res.redirect(301, `${RUTA}/t/${req.params.token}${consulta(req)}`) : res.status(404).send('Página no encontrada'));
+    app.get(RUTA_VIEJA + '/manifiesto/:archivo', (req, res) => tokenValido(String(req.params.archivo).replace(/\.json$/, ''))
+        ? res.redirect(301, `${RUTA}/manifiesto/${req.params.archivo}`) : res.status(404).json({}));
+
     app.get(RUTA + '/manifiesto/:archivo', (req, res) => {
         const token = String(req.params.archivo).replace(/\.json$/, '');
         if (!tokenValido(token)) return res.status(404).json({});
@@ -711,14 +745,22 @@ module.exports = function iniciarFidelizacion(h) {
         }));
     });
 
+    // QR personal de un barbero: /tarjetakos/kevin (si el nombre no existe, igual
+    // abre la inscripción normal, de la barbería)
+    app.get(RUTA + '/:barbero', (req, res, next) => /^[a-z0-9-]{1,60}$/.test(req.params.barbero)
+        ? pagina('cliente.html', conManifiesto)(req, res) : next());
+
     // ---------------------------------------------------------------
     //  API PÚBLICA (la usa la tarjeta del cliente)
     // ---------------------------------------------------------------
     const PUB = '/api/public/fidelizacion';
 
     // El barbero del QR personal, si existe y está activo
+    // Acepta el nombre del enlace (/tarjetakos/kevin) o el número (QR de la prueba piloto: ?barbero=3)
     const barberoDelQr = (premios, valor) => {
-        const id = Number(String(valor || '').replace(/\D/g, '')) || 0;
+        const v = String(valor || '').trim().toLowerCase();
+        let id = /^\d+$/.test(v) ? Number(v) : 0;
+        if (!id && v) premios.slugs.forEach((slug, bid) => { if (slug === v) id = bid; });
         return id && premios.activos.has(id) ? id : null;
     };
 
@@ -1166,5 +1208,5 @@ module.exports = function iniciarFidelizacion(h) {
         res.json({ success: true });
     }));
 
-    console.log(`Tarjeta de fidelización (prueba piloto) lista en ${RUTA}`);
+    console.log(`Tarjeta de fidelización lista en ${RUTA}`);
 };

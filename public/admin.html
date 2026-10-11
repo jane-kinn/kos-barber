@@ -2749,6 +2749,14 @@
                     <path d="M12 6.8v6.4" />
                     <path d="M9.4 10.8 12 13.4l2.6-2.6" />
                 </symbol>
+                <!-- Tarjeta de fidelidad: tarjeta con sellos -->
+                <symbol id="icon-tarjeta" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+                    <circle cx="7.5" cy="12" r="1.6" />
+                    <circle cx="12" cy="12" r="1.6" />
+                    <path d="m16.5 10.2.55 1.12 1.23.18-.89.87.21 1.23-1.1-.58-1.1.58.21-1.23-.89-.87 1.23-.18z" />
+                </symbol>
                 <!-- Brand mark K -->
                 <symbol id="icon-brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                     stroke-linecap="round" stroke-linejoin="round">
@@ -2796,7 +2804,13 @@
                     <svg>
                         <use href="#icon-disp" />
                     </svg>
-                    <span class="side-label">Mi Disponibilidad</span>
+                    <span class="side-label" id="side-disponibilidad-label">Disponibilidad</span>
+                </button>
+                <button class="side-item" id="side-fidelidad" onclick="navTabV5('tab-fidelidad', this)">
+                    <svg>
+                        <use href="#icon-tarjeta" />
+                    </svg>
+                    <span class="side-label" id="side-fidelidad-label">Tarjetas de Fidelidad</span>
                 </button>
                 <button class="side-item admin-only" id="side-clientes" onclick="navTabV5('tab-clientes', this)">
                     <svg>
@@ -2891,7 +2905,8 @@
                         style="display:none; background:#f1c40f; color:#000; font-size:0.7em; font-weight:800; padding:2px 7px; border-radius:10px; margin-left:6px; vertical-align:middle;">0</span></button>
                 <button class="nav-btn" onclick="showTab('tab-agenda', this)">Agenda</button>
                 <button class="nav-btn" id="btn-nav-disponibilidad" onclick="showTab('tab-disponibilidad', this)"
-                    style="border-color: var(--success); color: white;">Mi Disponibilidad</button>
+                    style="border-color: var(--success); color: white;">Disponibilidad</button>
+                <button class="nav-btn" id="nav-fidelidad" onclick="showTab('tab-fidelidad', this)">Tarjetas de Fidelidad</button>
                 <button class="nav-btn" id="nav-mis-reportes" onclick="showTab('tab-mis-reportes', this)"
                     style="display: none; border-color: var(--primary); color: white;">Mis Reportes</button>
                 <button class="nav-btn admin-only" id="nav-clientes"
@@ -3440,6 +3455,12 @@
                 </div>
             </div>
                 </div>
+            </div>
+
+            <!-- Tarjetas de fidelidad: la página del equipo va incrustada (misma sesión) -->
+            <div id="tab-fidelidad" class="tab-content">
+                <iframe id="fidelidad-frame" title="Tarjetas de Fidelidad"
+                    style="display:block; width:100%; min-height:520px; border:0; background:transparent;"></iframe>
             </div>
 
             <div id="tab-perfil" class="tab-content">
@@ -4646,17 +4667,44 @@
             if (nm) nm.innerText = 'K-OS STUDIO';
         }
 
+        function ponerTexto(id, texto) { const el = document.getElementById(id); if (el) el.textContent = texto; }
+
+        // Tarjetas de fidelidad: se carga la primera vez que se abre la pestaña y
+        // ocupa el alto de la pantalla (el desplazamiento va por dentro).
+        function abrirFidelidad() {
+            const frame = document.getElementById('fidelidad-frame');
+            if (!frame) return;
+            if (!frame.getAttribute('src')) frame.setAttribute('src', '/administracion/tarjetas');
+            window.scrollTo(0, 0);
+            requestAnimationFrame(ajustarFidelidad);
+        }
+        function ajustarFidelidad() {
+            const frame = document.getElementById('fidelidad-frame');
+            if (!frame || !frame.offsetParent) return;
+            const arriba = frame.getBoundingClientRect().top + window.scrollY;
+            frame.style.height = Math.max(520, window.innerHeight - arriba - 12) + 'px';
+        }
+        window.addEventListener('resize', ajustarFidelidad);
+
         function applyRoleRestrictions() {
             if (currentUserRole === 'barber') {
                 document.getElementById('stats-barber-view').style.display = 'grid';
                 if (document.getElementById('res-barber')) document.getElementById('res-barber').value = currentBarberId;
                 if (document.getElementById('disp-barber')) document.getElementById('disp-barber').value = currentBarberId;
                 if (document.getElementById('btn-nav-disponibilidad')) document.getElementById('btn-nav-disponibilidad').innerHTML = 'Mi Disponibilidad';
+                // El barbero ve solo lo suyo
+                ponerTexto('side-disponibilidad-label', 'Mi Disponibilidad');
+                ponerTexto('side-fidelidad-label', 'Mi Tarjeta de Fidelidad');
+                ponerTexto('nav-fidelidad', 'Mi Tarjeta de Fidelidad');
 
 
             } else {
                 document.getElementById('stats-barber-view').style.display = 'none';
                 if (document.getElementById('btn-nav-disponibilidad')) document.getElementById('btn-nav-disponibilidad').innerHTML = 'Disponibilidad';
+                // El admin ve la de todos
+                ponerTexto('side-disponibilidad-label', 'Disponibilidad');
+                ponerTexto('side-fidelidad-label', 'Tarjetas de Fidelidad');
+                ponerTexto('nav-fidelidad', 'Tarjetas de Fidelidad');
 
 
             }
@@ -4684,6 +4732,7 @@
             if (tabId === 'tab-barberos') recargar('barberos', 'modalidades');
             if (tabId === 'tab-disponibilidad') { loadSelects(); loadDisponibilidad(); }
             if (tabId === 'tab-finanzas') abrirFinanzas();
+            if (tabId === 'tab-fidelidad') abrirFidelidad();
         }
 
         document.getElementById('form-profile').addEventListener('submit', async (e) => {

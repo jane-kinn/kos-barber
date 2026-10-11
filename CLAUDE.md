@@ -61,7 +61,7 @@ public/assets/img/      Logos
 pruebas/                Pruebas automáticas contra el servidor real (ver "Pruebas")
 start.js                Arranca src/server.js
 
-src/fidelizacion.js     Tarjeta de fidelización (prueba piloto). Ver su sección más abajo.
+src/fidelizacion.js     Tarjeta de fidelización. Ver su sección más abajo.
 src/fidelizacion.sqlite Su propia base. NO está en GitHub. Vive solo en el servidor.
 public/fidelizacion/    Sus páginas: cliente.html, panel.html y qrcode.js
 ```
@@ -82,7 +82,8 @@ Se entra con usuario, correo o teléfono, sin importar mayúsculas.
 ### Pestañas del panel
 
 Resumen, Agenda, Disponibilidad (bloquear horas, horario, bloqueos fijos como el
-almuerzo), Clientes, Servicios, Barberos, Caja (ventas del día y cuenta corriente de
+almuerzo; el barbero la ve como "Mi Disponibilidad"), Tarjetas de Fidelidad (el barbero:
+"Mi Tarjeta de Fidelidad"), Clientes, Servicios, Barberos, Caja (ventas del día y cuenta corriente de
 los que arriendan silla), Finanzas, Gastos, Reportes, Membresía, Mi perfil, Instalar
 app (solo en celular).
 
@@ -172,15 +173,22 @@ el archivo quedó con caracteres invisibles y el servidor no arrancó.
 
 ---
 
-## Tarjeta de fidelización (prueba piloto, octubre 2026)
+## Tarjeta de fidelización (octubre 2026; dejó de ser prueba piloto el 11 de octubre)
 
 Tarjeta de sellos para los clientes, inspirada en XB Wallet pero gratis (sin Apple ni
 Google Wallet: es una página que el cliente guarda en la pantalla de inicio).
 
-- `kosbarberstudio.cl/pruebapiloto`: inscripción y tarjeta del cliente
-  (`/pruebapiloto/t/<token>` es el enlace personal de cada uno).
-- `kosbarberstudio.cl/pruebapiloto/panel`: barberos y administración, con la misma
-  sesión del panel. Pestañas: Clientes, Premios, Premios entregados, Resumen y Ajustes.
+- `kosbarberstudio.cl/tarjetakos`: inscripción con el QR general del local.
+  `/tarjetakos/kevin`: QR personal de cada barbero (el nombre del enlace es estable: el
+  primer nombre es del barbero más antiguo que lo tiene; a otro con el mismo nombre se le
+  pone el nombre completo). `/tarjetakos/t/<token>`: el enlace personal de cada cliente.
+- El equipo la maneja dentro de la administración: pestaña **Tarjetas de Fidelidad**
+  (admin) / **Mi Tarjeta de Fidelidad** (barbero). Es `public/fidelizacion/panel.html`
+  incrustado en `admin.html` (servido en `/administracion/tarjetas`, misma sesión).
+  Pestañas: Clientes, Premios, Premios entregados, Resumen y Ajustes.
+- Las direcciones de la prueba piloto (`/pruebapiloto`, `/pruebapiloto/t/...`) llevan solas
+  a las nuevas, para que nadie pierda su tarjeta guardada (acordado con Alejandro). El
+  panel viejo `/pruebapiloto/panel` ya no existe.
 
 **Separada de la agenda a propósito**, para poder borrarla limpio si no se sigue:
 - Todo está en `src/fidelizacion.js`, `public/fidelizacion/` y su propia base
@@ -189,8 +197,8 @@ Google Wallet: es una página que el cliente guarda en la pantalla de inicio).
 - La conecta una sola línea (con `try/catch`) al final de `server.js`. Si se borra
   `fidelizacion.js`, la agenda sigue funcionando y esa línea solo anota un aviso.
 - Para quitarla: borrar esa línea de `server.js`, `src/fidelizacion.js`,
-  `public/fidelizacion/` y `src/fidelizacion.sqlite`, y sacar la prueba
-  `fidelizacion` de `pruebas/correr.js`.
+  `public/fidelizacion/` y `src/fidelizacion.sqlite`, sacar la prueba
+  `fidelizacion` de `pruebas/correr.js` y la pestaña `tab-fidelidad` de `admin.html`.
 - No toques `admin.html` ni `index.html` por la tarjeta sin que Alejandro lo pida.
 
 **Reglas acordadas con Alejandro (no cambiarlas sin preguntarle; varias son plata):**
@@ -200,14 +208,15 @@ Google Wallet: es una página que el cliente guarda en la pantalla de inicio).
   barbero no eligió, da el "premio del local" de Ajustes (y lo paga él igual).
 - **Dos tipos de tarjeta, según el QR con que se inscribe el cliente** (el cliente no elige;
   acordado el 11 de octubre de 2026, reemplazó al selector global de "modo"):
-  - **De la barbería** (QR general `/pruebapiloto`, y SIEMPRE la de un invitado con código,
+  - **De la barbería** (QR general `/tarjetakos`, y SIEMPRE la de un invitado con código,
     aunque venga con el QR de un barbero, para no amarrarlo a uno que quizás no le
     acomode): los sellos se juntan con cualquier barbero; el premio es el del local
     (Ajustes: gratis, % o producto con valor) y **lo paga el local**.
   - **Pasa sola a un barbero**: cuando el cliente cumple 3 cortes (días distintos, se
     cambia en Ajustes) con un mismo barbero, la tarjeta pasa a ser de ese barbero
     **con los sellos que ya tenía**. Desde el día siguiente solo suman los cortes con él.
-  - **De un barbero** (su QR personal `/pruebapiloto?barbero=ID`, en la pestaña Premios):
+  - **De un barbero** (su QR personal `/tarjetakos/kevin`, en la pestaña Premios; también
+    acepta el formato viejo `?barbero=ID` de los QR de la prueba piloto):
     solo suman los cortes con él, el premio es el suyo, **lo paga él** y solo se usa en
     un corte con él. La tarjeta muestra "Tarjeta con Kevin".
   - **Solo el admin cambia el tipo** de una tarjeta (ficha del cliente): automática, de la
@@ -356,7 +365,7 @@ Tiene tres modos (`modo`), más `archivos` (separados por espacio) y `respaldo`:
   8. Si cambió `src/server.js` o `src/fidelizacion.js`, reinicia pm2 y muestra los
      últimos registros (los dos se cargan al arrancar).
   9. Comprueba: pm2 `online`, https://kosbarberstudio.cl/agenda y `/administracion`
-     responden (y `/pruebapiloto` si se subió `src/fidelizacion.js`), y lo del servidor
+     responden (y `/tarjetakos` si se subió `src/fidelizacion.js`), y lo del servidor
      es idéntico a GitHub.
   10. Si la comprobación falla, **vuelve atrás sola**: devuelve solo los archivos subidos
       desde el respaldo recién hecho (nunca la base de datos), reinicia si hace falta y
