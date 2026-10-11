@@ -162,7 +162,7 @@ Google Wallet: es una página que el cliente guarda en la pantalla de inicio).
 - `kosbarberstudio.cl/pruebapiloto`: inscripción y tarjeta del cliente
   (`/pruebapiloto/t/<token>` es el enlace personal de cada uno).
 - `kosbarberstudio.cl/pruebapiloto/panel`: barberos y administración, con la misma
-  sesión del panel. Pestañas: Clientes, Beneficios entregados, Resumen y Ajustes.
+  sesión del panel. Pestañas: Clientes, Premios, Premios entregados, Resumen y Ajustes.
 
 **Separada de la agenda a propósito**, para poder borrarla limpio si no se sigue:
 - Todo está en `src/fidelizacion.js`, `public/fidelizacion/` y su propia base
@@ -176,25 +176,44 @@ Google Wallet: es una página que el cliente guarda en la pantalla de inicio).
 - No toques `admin.html` ni `index.html` por la tarjeta sin que Alejandro lo pida.
 
 **Reglas acordadas con Alejandro (no cambiarlas sin preguntarle; varias son plata):**
-- 5 cortes y el 6º con beneficio. El beneficio (gratis o % de descuento) y la cantidad
-  de cortes se cambian desde Ajustes; el cliente aún está decidiendo cuál usar.
+- 5 cortes y el 6º con premio (la cantidad se cambia en Ajustes).
+- **Cada barbero elige y cambia su propio premio** (pestaña Premios): corte gratis, % de
+  descuento o un producto con su valor. El admin puede cambiar el de cualquiera. Si un
+  barbero no eligió, se usa el "premio del local" de Ajustes.
+- **Dos tipos de tarjeta** (Ajustes; aún no deciden cuál): "de toda la barbería" (los
+  sellos se juntan con cualquier barbero y el premio es el del barbero que atiende el
+  corte del premio) o "una por barbero" (cada barbero lleva su propia cuenta con el
+  cliente; el premio solo se usa con ese barbero). Cambiar el modo recalcula todo al
+  instante, porque los sellos nunca se guardan.
 - Los sellos se cuentan solos, nunca se guardan: una cita **atendida** con al menos un
   servicio del listado = 1 sello, desde el día de la inscripción, máximo 1 por día. Los
   montos extra no cuentan. El cliente se reconoce por su teléfono (últimos 8 dígitos).
 - La cita donde se usa el beneficio **no suma sello**, y el beneficio no se puede usar
   en el corte que completa la tarjeta (es para el siguiente).
-- **El beneficio lo paga el barbero** que atiende la cita. La caja de la agenda NO se
-  modifica: "Beneficios entregados" muestra cuánto suma cada barbero en el mes, y eso
-  se le descuenta a mano.
+- **El premio lo paga el barbero** que atiende la cita. Gratis: paga el corte; descuento:
+  paga la diferencia; producto: paga el valor que él mismo declaró (el cliente paga su
+  corte normal). La caja de la agenda NO se modifica: "Premios entregados" muestra
+  cuánto suma cada barbero en el mes, y eso se le descuenta a mano.
 - Un barbero solo aplica el beneficio en sus propias citas de hoy; el admin, en las de
   los últimos 7 días, y es el único que puede deshacerlo, borrar tarjetas y cambiar Ajustes.
 - Referidos: gana **un sello el que invitó**, cuando su amigo es cliente nuevo (sin
-  cortes atendidos antes de inscribirse) y hace su primer corte. El amigo no gana nada extra.
+  cortes atendidos antes de inscribirse) y hace su primer corte. El amigo no gana nada
+  extra. En el modo "por barbero", ese sello va a la cuenta del barbero que le hizo el
+  primer corte al amigo (es el barbero que ganó el cliente nuevo).
 - Un teléfono = una tarjeta. Si alguien escribe un teléfono que ya tiene tarjeta, no se
   le muestra: se le reenvía al correo de ese cliente.
 - Recordatorios por correo (Resend): parten **apagados**, se encienden en Ajustes, y
   solo van a quien marcó la casilla de avisos. Una vez al día desde las 11:00, uno por
   cliente, nunca el mismo dos veces, y cada correo trae para darse de baja.
+- El "ya toca corte" **aprende cada cuánto viene cada cliente** (mediana de sus últimos
+  intervalos entre cortes, entre 7 y 90 días) y avisa cuando lleva esa cantidad más un
+  margen (3 días por defecto, Ajustes). Sin historial, usa los días fijos (30). No se
+  manda si ya tiene una hora tomada. Tono juguetón ("¿y ese pelo?").
+- **No se pide la ubicación del cliente.** Se conversó un aviso al pasar por afuera del
+  local, pero una página web no puede saber dónde está el celular si no está abierta, y
+  exigir la ubicación espantaría clientes y choca con la ley de datos personales. Lo
+  equivalente de verdad es la tarjeta en Apple Wallet (cuenta de Apple pagada): queda
+  como idea para cuando la barbería quiera pagarla.
 
 ---
 

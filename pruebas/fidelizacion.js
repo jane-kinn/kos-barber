@@ -240,7 +240,98 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     tc = await tarjetaDe(tokCarlos);
     ver('el cliente puede apagar los avisos desde su tarjeta', tc.tarjeta.acepta_avisos === false);
 
-    console.log('\n=== 10. SEGURIDAD Y LIMPIEZA ===');
+    console.log('\n=== 10. CADA BARBERO ELIGE SU PREMIO ===');
+    const premioK = await kevin('PUT', `/api/fidelizacion/premios/${b1.id}`, { tipo: 'producto', texto: 'Cera para el pelo', valor: '8.000' });
+    ver('Kevin pone de premio una cera de $8.000', premioK.d && premioK.d.success && premioK.d.premio === 'Cera para el pelo', JSON.stringify(premioK.d));
+    ver('Kevin no puede cambiar el premio de Gabriel', (await kevin('PUT', `/api/fidelizacion/premios/${b2.id}`, { tipo: 'gratis' })).status === 403);
+    const sinValor = await gabriel('PUT', `/api/fidelizacion/premios/${b2.id}`, { tipo: 'producto', texto: 'Gorro' });
+    ver('un producto sin valor no se acepta (hay que saber cuánto paga)', sinValor.status === 400);
+    const premioG = await admin('PUT', `/api/fidelizacion/premios/${b2.id}`, { tipo: 'descuento', porcentaje: 20 });
+    ver('el admin puede poner el premio de Gabriel', premioG.d && premioG.d.success);
+    const lista = (await kevin('GET', '/api/fidelizacion/premios')).d;
+    ver('la lista muestra el premio de cada uno', lista.premios.some(p => p.barbero === 'Kevin' && p.descripcion === 'Cera para el pelo')
+        && lista.premios.some(p => p.barbero === 'Gabriel' && p.descripcion === '20% de descuento en el corte'), JSON.stringify(lista.premios));
+    tc = await tarjetaDe(tokCarlos);
+    ver('con premios distintos, la tarjeta dice "el 6º tiene premio"', tc.tarjeta.programa === 'Junta 5 cortes y el 6º tiene premio', tc.tarjeta.programa);
+    ver('y le muestra al cliente el premio de cada barbero', tc.tarjeta.premios.length === 2 && !tc.tarjeta.premio_unico);
+
+    // Carlos tiene su beneficio listo: lo usa con Kevin, que regala la cera
+    const conKevin = await cita(cliCarlos.id, HOY, 'confirmada');
+    const fichaK = (await kevin('GET', '/api/fidelizacion/tarjetas/' + idCarlos)).d;
+    const ofrecida = fichaK.citas_para_beneficio.find(c => c.id === conKevin.id);
+    ver('la ficha muestra que en esa cita va la cera', ofrecida && ofrecida.premio === 'Cera para el pelo' && ofrecida.monto === 8000 && ofrecida.cobrar === 10000,
+        JSON.stringify(ofrecida));
+    const canjeK = (await kevin('POST', '/api/fidelizacion/canjear', { tarjeta_id: idCarlos, cita_id: conKevin.id })).d;
+    ver('con producto: el cliente paga su corte completo y Kevin paga la cera ($8.000)', canjeK.success && canjeK.cobrar === 10000 && canjeK.monto === 8000, JSON.stringify(canjeK));
+    const repK2 = (await kevin('GET', '/api/fidelizacion/canjes')).d;
+    ver('queda a nombre de Kevin con el detalle del premio', repK2.por_barbero[0].monto === 8000 && repK2.canjes[0].premio === 'Cera para el pelo', JSON.stringify(repK2));
+
+    console.log('\n=== 11. TARJETA POR BARBERO ===');
+    ver('un barbero no puede cambiar el modo', (await kevin('PUT', '/api/fidelizacion/config', { modo: 'barbero' })).status === 403);
+    const modo = await admin('PUT', '/api/fidelizacion/config', { modo: 'barbero' });
+    ver('el admin cambia a "tarjeta por barbero"', modo.d.config.modo === 'barbero' && modo.d.programa === 'Junta 5 cortes con tu barbero y el 6º tiene premio', modo.d.programa);
+    const sofia = (await publico('POST', '/api/public/fidelizacion/inscribir', { nombre: 'Sofía', telefono: '966667777' })).d;
+    await sql(f, `UPDATE fid_tarjetas SET creada = ? WHERE token = ?`, [dia(-30), sofia.token]);
+    const cliSofia = (await admin('POST', '/api/clients', { name: 'Sofía', phone: '966667777', email: '' })).d;
+    for (const d of [-25, -20, -15]) await cita(cliSofia.id, dia(d), 'atendida', b1.id);
+    for (const d of [-10, -5]) await cita(cliSofia.id, dia(d), 'atendida', b2.id);
+    let ts = await tarjetaDe(sofia.token);
+    const kAmb = ts.tarjeta.ambitos.find(a => a.barbero === 'Kevin');
+    const gAmb = ts.tarjeta.ambitos.find(a => a.barbero === 'Gabriel');
+    ver('cada barbero lleva su cuenta: Kevin 3, Gabriel 2', kAmb && kAmb.sellos === 3 && gAmb && gAmb.sellos === 2, JSON.stringify(ts.tarjeta.ambitos));
+    ver('y cada uno con su premio', kAmb.premio === 'Cera para el pelo' && gAmb.premio === '20% de descuento en el corte');
+    for (const d of [-4, -3]) await cita(cliSofia.id, dia(d), 'atendida', b1.id);
+    ts = await tarjetaDe(sofia.token);
+    ver('con 5 cortes con Kevin completa SU tarjeta con Kevin', ts.tarjeta.ambitos[0].barbero === 'Kevin' && ts.tarjeta.ambitos[0].disponibles === 1, JSON.stringify(ts.tarjeta.ambitos));
+    const idSofia = (await admin('GET', '/api/fidelizacion/buscar?q=sof')).d.tarjetas[0].id;
+    const conGabriel = await cita(cliSofia.id, HOY, 'confirmada', b2.id);
+    const malG = await gabriel('POST', '/api/fidelizacion/canjear', { tarjeta_id: idSofia, cita_id: conGabriel.id });
+    ver('no lo puede usar con Gabriel (con él lleva 2)', malG.status === 400 && /Gabriel/.test(malG.d.error), JSON.stringify(malG.d));
+    const fichaS = (await admin('GET', '/api/fidelizacion/tarjetas/' + idSofia)).d;
+    ver('la ficha no ofrece la cita con Gabriel', !fichaS.citas_para_beneficio.some(c => c.id === conGabriel.id));
+    const conKevin2 = await cita(cliSofia.id, HOY, 'confirmada', b1.id);
+    const okK = (await kevin('POST', '/api/fidelizacion/canjear', { tarjeta_id: idSofia, cita_id: conKevin2.id })).d;
+    ver('sí lo usa con Kevin', okK.success && okK.premio === 'Cera para el pelo', JSON.stringify(okK));
+    // Referido: el sello va al barbero que le hizo el primer corte al amigo
+    const tomas = (await publico('POST', '/api/public/fidelizacion/inscribir', { nombre: 'Tomás', telefono: '977778888', ref: ts.tarjeta.codigo })).d;
+    const cliTomas = (await admin('POST', '/api/clients', { name: 'Tomás', phone: '977778888', email: '' })).d;
+    await cita(cliTomas.id, HOY, 'atendida', b2.id);
+    ts = await tarjetaDe(sofia.token);
+    ver('su amigo se cortó con Gabriel: Sofía gana el sello en su cuenta con Gabriel (2 -> 3)',
+        tomas.success && ts.tarjeta.ambitos.find(a => a.barbero === 'Gabriel').sellos === 3, JSON.stringify(ts.tarjeta.ambitos));
+    await admin('PUT', '/api/fidelizacion/config', { modo: 'local' });
+
+    console.log('\n=== 12. RECORDATORIO QUE APRENDE CADA CUÁNTO VIENE ===');
+    const inscribirCon = async (nombre, tel) => {
+        const r = (await publico('POST', '/api/public/fidelizacion/inscribir', { nombre, telefono: tel, correo: `${nombre.toLowerCase()}@correo.cl`, acepta_avisos: true })).d;
+        await sql(f, `UPDATE fid_tarjetas SET creada = ? WHERE token = ?`, [dia(-60), r.token]);
+        return (await admin('POST', '/api/clients', { name: nombre, phone: tel, email: '' })).d;
+    };
+    const marta = await inscribirCon('Marta', '988889999');      // cada 14 días, hace 17: le toca
+    for (const d of [-45, -31, -17]) await cita(marta.id, dia(d), 'atendida');
+    const pablo = await inscribirCon('Pablo', '999990000');      // cada 14 días, hace 12: todavía no
+    for (const d of [-40, -26, -12]) await cita(pablo.id, dia(d), 'atendida');
+    const rita = await inscribirCon('Rita', '912121212');        // un solo corte hace 35 días: usa los 30 fijos
+    await cita(rita.id, dia(-35), 'atendida');
+    const nico = await inscribirCon('Nico', '913131313');        // le toca, pero ya tiene hora tomada
+    for (const d of [-45, -31, -17]) await cita(nico.id, dia(d), 'atendida');
+    await cita(nico.id, dia(2), 'confirmada');
+    const prev2 = (await admin('POST', '/api/fidelizacion/avisos', {})).d.pendientes;
+    const de = (n) => prev2.find(p => p.nombre === n);
+    ver('Marta (viene cada 14 días y lleva 17) recibe el recordatorio', de('Marta') && de('Marta').tipo === 'vuelve', JSON.stringify(prev2));
+    ver('Pablo (lleva 12 de sus 14) todavía no', !de('Pablo'));
+    ver('Rita (sin historial) usa los 30 días fijos', de('Rita') && de('Rita').tipo === 'vuelve');
+    ver('Nico no, porque ya tiene hora tomada', !de('Nico'));
+    const idMarta = (await admin('GET', '/api/fidelizacion/buscar?q=marta')).d.tarjetas[0];
+    ver('la ficha muestra cada cuánto viene', idMarta.frecuencia === 14, String(idMarta.frecuencia));
+    await vaciarBuzon();
+    await admin('POST', '/api/fidelizacion/avisos', { enviar: true });
+    await esperar(200);
+    const aMarta = (await buzon()).find(c => c.to === 'marta@correo.cl');
+    ver('el correo es juguetón y sabe su frecuencia', aMarta && /y ese pelo/.test(aMarta.subject) && aMarta.html.includes('Sueles venir cada 14 días y ya van 17')
+        && aMarta.html.includes('RESERVAR MI HORA'), aMarta && aMarta.subject);
+
+    console.log('\n=== 13. SEGURIDAD Y LIMPIEZA ===');
     ver('sin sesión no se ve la lista de clientes', (await publico('GET', '/api/fidelizacion/buscar')).status === 401);
     ver('un barbero no puede borrar tarjetas', (await kevin('DELETE', '/api/fidelizacion/tarjetas/' + idCarlos)).status === 403);
     await admin('PUT', '/api/fidelizacion/config', { activo: false });
@@ -256,7 +347,7 @@ const sql = (base, consulta, p = []) => new Promise((ok2, mal2) => base.all(cons
     const tablas = (await sql(agenda, `SELECT name FROM sqlite_master WHERE type = 'table'`)).map(t => t.name);
     ver('la base de la agenda no tiene tablas de la tarjeta', !tablas.some(t => t.startsWith('fid_')), tablas.join(','));
     const tablasFid = (await sql(f, `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'fid_%'`)).map(t => t.name);
-    ver('la tarjeta tiene su propia base', tablasFid.length === 4, tablasFid.join(','));
+    ver('la tarjeta tiene su propia base', tablasFid.length === 5, tablasFid.join(','));
     agenda.close(); f.close();
 
     console.log(`\n  ${mal === 0 ? 'TODO CORRECTO' : 'HAY FALLAS'}  (${ok} bien, ${mal} mal)`);

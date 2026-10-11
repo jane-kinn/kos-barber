@@ -194,7 +194,8 @@
 
             <div class="pestanas">
                 <button class="pestana activa" data-pestana="clientes">Clientes</button>
-                <button class="pestana" data-pestana="beneficios">Beneficios entregados</button>
+                <button class="pestana" data-pestana="premios">Premios</button>
+                <button class="pestana" data-pestana="beneficios">Premios entregados</button>
                 <button class="pestana solo-admin" data-pestana="resumen">Resumen</button>
                 <button class="pestana solo-admin" data-pestana="ajustes">Ajustes</button>
             </div>
@@ -208,11 +209,20 @@
                 <div id="lista-clientes"><div class="vacio">Cargando...</div></div>
             </section>
 
-            <!-- Beneficios entregados -->
+            <!-- Premio de cada barbero -->
+            <section id="p-premios" class="oculto">
+                <div class="caja">
+                    <h3>El premio de cada barbero</h3>
+                    <p class="ayuda" id="premios-ayuda">Cada barbero elige qué regala cuando un cliente completa su tarjeta: el corte gratis, un descuento o un producto. Lo que vale el premio se anota a nombre del barbero que lo entrega.</p>
+                    <div id="lista-premios"></div>
+                </div>
+            </section>
+
+            <!-- Premios entregados -->
             <section id="p-beneficios" class="oculto">
                 <div class="caja">
-                    <h3>Beneficios entregados</h3>
-                    <p class="ayuda" id="beneficios-ayuda">Lo paga el barbero que atendió la cita. Este monto se le descuenta de lo que le corresponde; la caja de la agenda no lo resta sola.</p>
+                    <h3>Premios entregados</h3>
+                    <p class="ayuda" id="beneficios-ayuda">Lo paga el barbero que entregó el premio. Este monto se le descuenta de lo que le corresponde; la caja de la agenda no lo resta sola.</p>
                     <div style="max-width:220px;"><input type="month" id="mes"></div>
                     <div id="tabla-barberos" style="margin-top:14px;"></div>
                     <div class="subtitulo">Detalle</div>
@@ -255,13 +265,19 @@
                 <div class="caja">
                     <h3>El programa</h3>
                     <p class="ayuda">Los cambios se ven al instante en la tarjeta de todos los clientes.</p>
+                    <label class="campo">Tipo de tarjeta</label>
+                    <div class="segmentos" id="a-modo">
+                        <button type="button" data-modo="local">De toda la barbería</button>
+                        <button type="button" data-modo="barbero">Una por barbero</button>
+                    </div>
+                    <p class="ayuda" id="a-modo-ayuda" style="margin:8px 0 0;"></p>
                     <div class="dos-col">
                         <div>
-                            <label class="campo" for="a-meta">Cortes para ganar el beneficio</label>
+                            <label class="campo" for="a-meta">Cortes para ganar el premio</label>
                             <input type="number" id="a-meta" min="2" max="20" inputmode="numeric">
                         </div>
                         <div>
-                            <label class="campo">Beneficio del corte siguiente</label>
+                            <label class="campo">Premio del local (para el barbero que no eligió el suyo)</label>
                             <div class="segmentos" id="a-tipo">
                                 <button type="button" data-tipo="gratis">Gratis</button>
                                 <button type="button" data-tipo="descuento">Descuento</button>
@@ -282,12 +298,19 @@
                         <input type="checkbox" id="a-activo">
                     </label>
                     <label class="interruptor">
-                        <div>Recordatorios automáticos por correo<small>Una vez al día desde las 11:00: "te falta 1 sello", "tienes tu beneficio" y "ya toca corte". Solo a quien aceptó avisos.</small></div>
+                        <div>Recordatorios automáticos por correo<small>Una vez al día desde las 11:00: "te falta 1 sello", "tienes tu premio" y "ya toca corte". Solo a quien aceptó avisos.</small></div>
                         <input type="checkbox" id="a-avisos">
                     </label>
-                    <div style="max-width:260px;">
-                        <label class="campo" for="a-dias">Días sin venir para el "ya toca corte"</label>
-                        <input type="number" id="a-dias" min="7" max="120" inputmode="numeric">
+                    <p class="ayuda" style="margin:10px 0 0;">El "ya toca corte" aprende cada cuánto viene cada cliente: si suele venir cada 14 días, le llega unos días después de esos 14.</p>
+                    <div class="dos-col">
+                        <div>
+                            <label class="campo" for="a-margen">Días de atraso antes de recordarle</label>
+                            <input type="number" id="a-margen" min="1" max="15" inputmode="numeric">
+                        </div>
+                        <div>
+                            <label class="campo" for="a-dias">Si aún no sabemos cada cuánto viene: días sin venir</label>
+                            <input type="number" id="a-dias" min="7" max="120" inputmode="numeric">
+                        </div>
                     </div>
                     <p class="ayuda" id="a-correos-estado" style="margin-top:12px;"></p>
                     <div class="acciones">
@@ -376,7 +399,8 @@
         document.querySelectorAll('.pestana').forEach(b => b.addEventListener('click', () => abrirPestana(b.dataset.pestana)));
         function abrirPestana(nombre) {
             document.querySelectorAll('.pestana').forEach(b => b.classList.toggle('activa', b.dataset.pestana === nombre));
-            ['clientes', 'beneficios', 'resumen', 'ajustes'].forEach(p => $('p-' + p).classList.toggle('oculto', p !== nombre));
+            ['clientes', 'premios', 'beneficios', 'resumen', 'ajustes'].forEach(p => $('p-' + p).classList.toggle('oculto', p !== nombre));
+            if (nombre === 'premios') cargarPremios();
             if (nombre === 'clientes') buscar();
             if (nombre === 'beneficios') cargarBeneficios();
             if (nombre === 'resumen') cargarResumen();
@@ -388,7 +412,7 @@
         $('buscar').addEventListener('input', () => { clearTimeout(temporizador); temporizador = setTimeout(buscar, 250); });
 
         const miniSellos = (t) => {
-            if (t.disponibles > 0) return `<span class="insignia oro">Beneficio disponible</span>`;
+            if (t.disponibles > 0) return `<span class="insignia oro">Premio disponible</span>`;
             let h = '<div class="mini-sellos">';
             for (let i = 1; i <= t.meta; i++) h += `<i class="${i <= t.sellos ? 'si' : ''}"></i>`;
             return h + '</div>';
@@ -403,9 +427,9 @@
                 $('lista-clientes').innerHTML = `<div class="vacio">${q ? 'No hay tarjetas que coincidan.' : 'Todavía no hay clientes inscritos. Comparte el código QR de la pestaña Resumen.'}</div>`;
                 return;
             }
-            $('lista-clientes').innerHTML = (q ? '' : `<p class="caja ayuda" style="padding:10px 14px; margin:0 0 10px;">${r.total} cliente${r.total === 1 ? '' : 's'} inscrito${r.total === 1 ? '' : 's'}. Arriba, los que tienen su beneficio listo.</p>`) +
+            $('lista-clientes').innerHTML = (q ? '' : `<p class="caja ayuda" style="padding:10px 14px; margin:0 0 10px;">${r.total} cliente${r.total === 1 ? '' : 's'} inscrito${r.total === 1 ? '' : 's'}. Arriba, los que tienen su premio listo.</p>`) +
                 r.tarjetas.map(t => `<div class="fila-cliente" data-id="${t.id}">
-                    <div><strong>${escaparHTML(t.nombre)}</strong><small>${escaparHTML(t.telefono)} · ${escaparHTML(t.codigo)}</small></div>
+                    <div><strong>${escaparHTML(t.nombre)}</strong><small>${escaparHTML(t.telefono)} · ${escaparHTML(t.codigo)}${t.modo === 'barbero' && t.ambitos[0] ? ' · con ' + escaparHTML(t.ambitos[0].barbero) : ''}</small></div>
                     ${miniSellos(t)}</div>`).join('');
             document.querySelectorAll('.fila-cliente').forEach(f => f.addEventListener('click', () => abrirFicha(Number(f.dataset.id))));
         }
@@ -424,33 +448,44 @@
             if (!r) return;
             if (!r.success) return avisar(r.error);
             const t = r.tarjeta;
-            let sellos = '';
-            const llenos = t.disponibles > 0 ? t.meta : t.sellos;
-            for (let i = 1; i <= t.meta; i++) sellos += `<i class="${i <= llenos ? 'si' : ''}">${i <= llenos ? ICO.check : ''}</i>`;
-            sellos += `<i class="premio ${t.disponibles > 0 ? 'listo' : ''}">${ICO.estrella}</i>`;
+            const filaSellos = (a) => {
+                const llenos = a.disponibles > 0 ? t.meta : a.sellos;
+                let h = '';
+                for (let i = 1; i <= t.meta; i++) h += `<i class="${i <= llenos ? 'si' : ''}">${i <= llenos ? ICO.check : ''}</i>`;
+                return h + `<i class="premio ${a.disponibles > 0 ? 'listo' : ''}">${ICO.estrella}</i>`;
+            };
+            // Una fila de sellos (toda la barbería) o una por barbero
+            const ambitos = t.ambitos.length ? t.ambitos : [{ barbero: null, sellos: 0, disponibles: 0, faltan: t.meta }];
+            const sellos = ambitos.map(a => `${a.barbero ? `<div class="subtitulo" style="margin:12px 0 2px;">Con ${escaparHTML(a.barbero)} · premio: ${escaparHTML(a.premio)}</div>` : ''}
+                <div class="sellos-ficha">${filaSellos(a)}</div>`).join('');
 
             let beneficio = '';
             if (t.disponibles > 0) {
                 const citas = r.citas_para_beneficio || [];
-                beneficio = `<div class="bloque-beneficio"><h4>Beneficio disponible: corte ${t.meta + 1}º ${escaparHTML(t.beneficio)}</h4>
-                    <p class="ayuda" style="margin:0 0 6px;">Aplícalo en la cita del corte de hoy. Lo paga el barbero que atiende.</p>
+                const quien = t.modo === 'barbero' ? ' (solo con el barbero con quien la completó)' : '';
+                beneficio = `<div class="bloque-beneficio"><h4>Premio disponible</h4>
+                    <p class="ayuda" style="margin:0 0 6px;">Aplícalo en la cita del corte de hoy${quien}. El premio es el del barbero que atiende, y lo paga él.</p>
                     ${citas.length ? citas.map(c => `<div class="cita-canje">
-                        <div><strong>${fecha(c.fecha)} · ${escaparHTML(c.hora)}</strong><br><span style="color:var(--suave);">${escaparHTML(c.barbero)} · vale ${pesos(c.precio)} · el cliente paga ${pesos(c.precio - c.monto)}</span></div>
-                        <button class="btn oro chico" data-canjear="${c.id}" data-monto="${c.monto}" data-precio="${c.precio}" data-barbero="${escaparHTML(c.barbero)}">Aplicar</button>
-                    </div>`).join('') : `<p class="ayuda" style="margin:0;">No hay una cita de hoy${esAdmin() ? '' : ' tuya'} donde aplicarlo. Agenda su corte en la agenda y vuelve aquí. (El corte que completa la tarjeta no cuenta: el beneficio es para el siguiente.)</p>`}
+                        <div><strong>${fecha(c.fecha)} · ${escaparHTML(c.hora)} · ${escaparHTML(c.barbero)}</strong><br>
+                            <span style="color:var(--suave);">Premio: ${escaparHTML(c.premio)} · el cliente paga ${pesos(c.cobrar)}</span></div>
+                        <button class="btn oro chico" data-canjear="${c.id}" data-monto="${c.monto}" data-cobrar="${c.cobrar}" data-precio="${c.precio}"
+                            data-tipo="${escaparHTML(c.tipo)}" data-premio="${escaparHTML(c.premio)}" data-barbero="${escaparHTML(c.barbero)}">Aplicar</button>
+                    </div>`).join('') : `<p class="ayuda" style="margin:0;">No hay una cita de hoy${esAdmin() ? '' : ' tuya'} donde aplicarlo. Agenda su corte en la agenda y vuelve aquí. (El corte que completa la tarjeta no cuenta: el premio es para el siguiente.)</p>`}
                 </div>`;
             }
+            const ritmo = t.frecuencia ? `Viene cada ${t.frecuencia} días aprox.` : 'Todavía no sabemos cada cuánto viene.';
+            const recordar = r.recordatorio_desde ? ` Si no vuelve, se le recuerda desde el ${fecha(r.recordatorio_desde)}.` : '';
 
             const visitas = (r.visitas || []).map(v => `<li><span>${fecha(v.fecha)}</span><span>${escaparHTML(v.barbero)}</span></li>`).join('');
-            const canjes = (r.canjes || []).map(c => `<li><span>${fecha(c.fecha)} · ${escaparHTML(c.barbero)}</span>
+            const canjes = (r.canjes || []).map(c => `<li><span>${fecha(c.fecha)} · ${escaparHTML(c.barbero)} · ${escaparHTML(c.premio)}</span>
                 <span>${pesos(c.monto)} ${esAdmin() ? `<button class="btn peligro chico" data-deshacer="${c.id}">Deshacer</button>` : ''}</span></li>`).join('');
             const referidos = (r.referidos || []).map(x => `<li><span>${escaparHTML(x.nombre)}</span><span>${x.cuenta ? 'Ya cuenta: +1 sello' : 'Esperando su primer corte'}</span></li>`).join('');
 
             $('ficha').innerHTML = `<button class="cerrar" id="ficha-cerrar" aria-label="Cerrar">${ICO.cerrar}</button>
                 <div class="ficha-cabeza"><h2>${escaparHTML(t.nombre)}</h2>
                     <span class="ayuda">Inscrito el ${fecha(t.miembro_desde)}${t.era_cliente ? ' · ya era cliente' : ' · cliente nuevo'}${r.referido_por_nombre ? ' · invitado por ' + escaparHTML(r.referido_por_nombre) : ''}</span></div>
-                <div class="sellos-ficha">${sellos}</div>
-                <span class="ayuda">${t.disponibles > 0 ? 'Completó la tarjeta.' : `Lleva ${t.sellos} de ${t.meta} sellos.`} ${t.visitas} corte${t.visitas === 1 ? '' : 's'} desde que se inscribió.</span>
+                ${sellos}
+                <span class="ayuda">${t.visitas} corte${t.visitas === 1 ? '' : 's'} desde que se inscribió. ${ritmo}${recordar}</span>
                 ${beneficio}
                 <div class="datos">
                     <div class="dato"><small>Teléfono</small><strong>${escaparHTML(t.telefono)}</strong></div>
@@ -466,7 +501,7 @@
                     ${esAdmin() ? `<button class="btn peligro" id="ficha-borrar">Borrar tarjeta</button>` : ''}
                 </div>
                 ${visitas ? `<div class="subtitulo">Cortes que suman sello</div><ul class="lista-simple">${visitas}</ul>` : ''}
-                ${canjes ? `<div class="subtitulo">Beneficios usados</div><ul class="lista-simple">${canjes}</ul>` : ''}
+                ${canjes ? `<div class="subtitulo">Premios usados</div><ul class="lista-simple">${canjes}</ul>` : ''}
                 ${referidos ? `<div class="subtitulo">Amigos que invitó</div><ul class="lista-simple">${referidos}</ul>` : ''}`;
             $('ventana-ficha').classList.remove('oculto');
             document.body.style.overflow = 'hidden';
@@ -478,40 +513,111 @@
                 if (x) avisar(x.success ? 'Tarjeta enviada a su correo.' : x.error);
             };
             if ($('ficha-borrar')) $('ficha-borrar').onclick = async () => {
-                if (!confirm(`¿Borrar la tarjeta de ${t.nombre}? Se pierden sus sellos y sus beneficios usados. No se puede deshacer.`)) return;
+                if (!confirm(`¿Borrar la tarjeta de ${t.nombre}? Se pierden sus sellos y sus premios usados. No se puede deshacer.`)) return;
                 const x = await api('DELETE', `/api/fidelizacion/tarjetas/${t.id}`).catch(() => null);
                 if (x && x.success) { cerrarFicha(); avisar('Tarjeta borrada.'); buscar(); } else if (x) avisar(x.error || 'No se pudo borrar.');
             };
             document.querySelectorAll('[data-canjear]').forEach(b => b.onclick = async () => {
-                const monto = Number(b.dataset.monto), precio = Number(b.dataset.precio);
-                const texto = `¿Aplicar el beneficio en esta cita?\n\nEl cliente paga ${pesos(precio - monto)} en vez de ${pesos(precio)}.\nLos ${pesos(monto)} de diferencia los paga ${b.dataset.barbero || 'el barbero'}.`;
+                const monto = Number(b.dataset.monto), precio = Number(b.dataset.precio), cobrar = Number(b.dataset.cobrar);
+                const quien = b.dataset.barbero || 'el barbero';
+                const texto = b.dataset.tipo === 'producto'
+                    ? `¿Aplicar el premio en esta cita?\n\nEl cliente paga su corte normal (${pesos(precio)}) y se lleva: ${b.dataset.premio}.\nEl premio (${pesos(monto)}) se anota a nombre de ${quien}.`
+                    : `¿Aplicar el premio en esta cita?\n\nEl cliente paga ${pesos(cobrar)} en vez de ${pesos(precio)}.\nLos ${pesos(monto)} de diferencia los paga ${quien}.`;
                 if (!confirm(texto)) return;
                 b.disabled = true;
                 const x = await api('POST', '/api/fidelizacion/canjear', { tarjeta_id: t.id, cita_id: Number(b.dataset.canjear) }).catch(() => null);
-                if (x && x.success) { avisar(`Beneficio aplicado. El cliente paga ${pesos(x.cobrar)}.`); abrirFicha(t.id); buscar(); }
+                if (x && x.success) { avisar(`Premio aplicado. El cliente paga ${pesos(x.cobrar)}.`); abrirFicha(t.id); buscar(); }
                 else { b.disabled = false; if (x) avisar(x.error); }
             });
             document.querySelectorAll('[data-deshacer]').forEach(b => b.onclick = async () => {
-                if (!confirm('¿Deshacer este beneficio? El cliente recupera los sellos que usó.')) return;
+                if (!confirm('¿Deshacer este premio? El cliente recupera los sellos que usó.')) return;
                 const x = await api('DELETE', '/api/fidelizacion/canjes/' + b.dataset.deshacer).catch(() => null);
-                if (x && x.success) { avisar('Beneficio deshecho.'); abrirFicha(t.id); buscar(); } else if (x) avisar(x.error || 'No se pudo deshacer.');
+                if (x && x.success) { avisar('Premio deshecho.'); abrirFicha(t.id); buscar(); } else if (x) avisar(x.error || 'No se pudo deshacer.');
             });
         }
 
-        // ---------------- Beneficios entregados ----------------
+        // ---------------- Premio de cada barbero ----------------
+        let premiosDatos = null;
+        const TIPOS_PREMIO = { gratis: 'Corte gratis', descuento: 'Descuento', producto: 'Producto u otro' };
+
+        async function cargarPremios() {
+            const r = await api('GET', '/api/fidelizacion/premios').catch(() => null);
+            if (!r || !r.success) return;
+            premiosDatos = r;
+            const puede = (p) => esAdmin() || String(p.barber_id) === String(r.mi_barber_id);
+            const propias = r.premios.filter(puede);
+            const otras = r.premios.filter(p => !puede(p));
+            const fila = (p) => `<div class="fila-cliente" style="cursor:default;">
+                <div><strong>${escaparHTML(p.barbero)}</strong><small>${escaparHTML(p.descripcion)}${p.tipo === 'producto' ? ' · vale ' + pesos(p.valor) : ''}${p.propio ? '' : ' (el del local)'}</small></div>
+                ${puede(p) ? `<button class="btn chico" data-editar-premio="${p.barber_id}">Cambiar</button>` : ''}</div>`;
+            $('lista-premios').innerHTML = (propias.length ? (esAdmin() ? '' : '<div class="subtitulo" style="margin-top:0;">Tu premio</div>') + propias.map(fila).join('') : '')
+                + (otras.length ? '<div class="subtitulo">Los demás barberos</div>' + otras.map(fila).join('') : '')
+                + (r.premios.length ? '' : '<div class="vacio">No hay barberos activos.</div>');
+            document.querySelectorAll('[data-editar-premio]').forEach(b => b.onclick = () => editarPremio(Number(b.dataset.editarPremio)));
+        }
+
+        function editarPremio(barberId) {
+            const p = premiosDatos.premios.find(x => x.barber_id === barberId);
+            if (!p) return;
+            let tipo = p.tipo;
+            $('ficha').innerHTML = `<button class="cerrar" id="ficha-cerrar" aria-label="Cerrar">${ICO.cerrar}</button>
+                <div class="ficha-cabeza"><h2>Premio de ${escaparHTML(p.barbero)}</h2>
+                    <span class="ayuda">Lo recibe el cliente que completa su tarjeta, en su corte siguiente con ${escaparHTML(p.barbero)}. Lo que vale se anota a nombre de ${escaparHTML(p.barbero)}.</span></div>
+                <label class="campo">¿Qué regalas?</label>
+                <div class="segmentos" id="pr-tipo">${Object.entries(TIPOS_PREMIO).map(([k, v]) => `<button type="button" data-tipo="${k}">${v}</button>`).join('')}</div>
+                <div id="pr-pct-wrap" style="max-width:220px;"><label class="campo" for="pr-pct">Porcentaje de descuento</label>
+                    <input type="number" id="pr-pct" min="5" max="100" inputmode="numeric" value="${p.porcentaje || 30}"></div>
+                <div id="pr-prod-wrap">
+                    <label class="campo" for="pr-texto">Qué regalas</label>
+                    <input type="text" id="pr-texto" maxlength="60" placeholder="Ej: Cera para el pelo" value="${escaparHTML(p.tipo === 'producto' ? p.texto : '')}">
+                    <label class="campo" for="pr-valor">Cuánto vale (lo pagas tú)</label>
+                    <input type="text" id="pr-valor" inputmode="numeric" placeholder="Ej: 8.000" value="${p.tipo === 'producto' && p.valor ? Number(p.valor).toLocaleString('es-CL') : ''}">
+                </div>
+                <div class="vista-previa" id="pr-vista"></div>
+                <div class="acciones">
+                    <button class="btn primario" id="pr-guardar">Guardar premio</button>
+                    ${p.propio ? '<button class="btn" id="pr-local">Usar el premio del local</button>' : ''}
+                </div>`;
+            const pintar = () => {
+                document.querySelectorAll('#pr-tipo button').forEach(b => b.classList.toggle('activo', b.dataset.tipo === tipo));
+                $('pr-pct-wrap').classList.toggle('oculto', tipo !== 'descuento');
+                $('pr-prod-wrap').classList.toggle('oculto', tipo !== 'producto');
+                const txt = tipo === 'gratis' ? 'Corte gratis'
+                    : tipo === 'descuento' ? `${parseInt($('pr-pct').value, 10) || 0}% de descuento en el corte`
+                    : ($('pr-texto').value.trim() || '(escribe qué regalas)');
+                $('pr-vista').textContent = `El cliente verá: "Premio del ${premiosDatos.meta + 1}º corte: ${txt}".`;
+            };
+            document.querySelectorAll('#pr-tipo button').forEach(b => b.onclick = () => { tipo = b.dataset.tipo; pintar(); });
+            ['pr-pct', 'pr-texto'].forEach(id => $(id).addEventListener('input', pintar));
+            $('pr-valor').addEventListener('input', (e) => { const n = e.target.value.replace(/\D/g, ''); e.target.value = n ? Number(n).toLocaleString('es-CL') : ''; });
+            pintar();
+            $('ventana-ficha').classList.remove('oculto');
+            document.body.style.overflow = 'hidden';
+            $('ficha-cerrar').onclick = cerrarFicha;
+            $('pr-guardar').onclick = async () => {
+                const x = await api('PUT', `/api/fidelizacion/premios/${barberId}`, { tipo, porcentaje: $('pr-pct').value, texto: $('pr-texto').value, valor: $('pr-valor').value }).catch(() => null);
+                if (x && x.success) { avisar('Premio guardado.'); cerrarFicha(); cargarPremios(); } else if (x) avisar(x.error);
+            };
+            if ($('pr-local')) $('pr-local').onclick = async () => {
+                const x = await api('DELETE', `/api/fidelizacion/premios/${barberId}`).catch(() => null);
+                if (x && x.success) { avisar('Ahora usa el premio del local.'); cerrarFicha(); cargarPremios(); } else if (x) avisar(x.error);
+            };
+        }
+
+        // ---------------- Premios entregados ----------------
         $('mes').addEventListener('change', cargarBeneficios);
         async function cargarBeneficios() {
             if (!$('mes').value) { const d = new Date(); $('mes').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
             const r = await api('GET', '/api/fidelizacion/canjes?mes=' + $('mes').value).catch(() => null);
             if (!r || !r.success) return;
             $('tabla-barberos').innerHTML = r.por_barbero.length
-                ? `<table><tr><th>Barbero</th><th class="num">Beneficios</th><th class="num">Monto que paga</th></tr>
+                ? `<table><tr><th>Barbero</th><th class="num">Premios</th><th class="num">Monto que paga</th></tr>
                     ${r.por_barbero.map(b => `<tr><td>${escaparHTML(b.barbero)}</td><td class="num">${b.cantidad}</td><td class="num"><strong>${pesos(b.monto)}</strong></td></tr>`).join('')}</table>`
-                : '<div class="vacio">No se entregaron beneficios este mes.</div>';
+                : '<div class="vacio">No se entregaron premios este mes.</div>';
             $('tabla-canjes').innerHTML = r.canjes.length
-                ? `<table><tr><th>Día</th><th>Cliente</th><th>Barbero</th><th class="num">Valía</th><th class="num">Descuento</th></tr>
+                ? `<table><tr><th>Día</th><th>Cliente</th><th>Barbero</th><th>Premio</th><th class="num">Lo paga el barbero</th></tr>
                     ${r.canjes.map(c => `<tr><td>${fecha(c.fecha)}</td><td>${escaparHTML(c.cliente)}</td><td>${escaparHTML(c.barbero)}</td>
-                        <td class="num">${pesos(c.precio)}</td><td class="num">${pesos(c.monto)}${c.tipo === 'descuento' ? ` (${c.porcentaje}%)` : ''}</td></tr>`).join('')}</table>`
+                        <td>${escaparHTML(c.premio)}</td><td class="num">${pesos(c.monto)}</td></tr>`).join('')}</table>`
                 : '<div class="vacio">Sin detalle.</div>';
         }
 
@@ -528,7 +634,7 @@
                 tile('Vuelta a 30 días', pct(n.vuelta_30), n.vuelta_30_base ? `de ${n.vuelta_30_base} inscritos hace +30 días` : 'Se calcula al mes de inscribirse') +
                 tile('Activos a 90 días', pct(n.activos_90), 'Con un corte en los últimos 90 días') +
                 tile('Tasa de canje', pct(n.tasa_canje), `${n.beneficios_usados} usado${n.beneficios_usados === 1 ? '' : 's'} de ${n.beneficios_ganados} ganado${n.beneficios_ganados === 1 ? '' : 's'}`) +
-                tile('Beneficios por usar', n.por_canjear, 'Clientes con tarjeta completa') +
+                tile('Premios por usar', n.por_canjear, 'Clientes con tarjeta completa') +
                 tile('Referidos', n.referidos_efectivos, `de ${n.referidos_invitados} invitados ya vinieron`) +
                 tile('Con avisos por correo', n.con_avisos, `${n.con_correo} dejaron correo`);
             $('top-referidos').innerHTML = r.top_referidos.length
@@ -544,12 +650,25 @@
 
         // ---------------- Ajustes ----------------
         let tipoElegido = 'gratis';
+        let modoElegido = 'local';
+        const AYUDA_MODO = {
+            local: 'Los sellos se juntan con cualquier barbero. El premio lo da (y lo paga) el barbero que atiende el corte del premio.',
+            barbero: 'Cada barbero lleva su propia tarjeta con el cliente: solo cuentan los cortes con él, y el premio es el suyo.'
+        };
+        document.querySelectorAll('#a-modo button').forEach(b => b.addEventListener('click', async () => {
+            if (b.dataset.modo === modoElegido) return;
+            if (!confirm(`¿Cambiar a "${b.textContent}"? Las tarjetas de todos los clientes se recalculan al instante.`)) return;
+            const r = await api('PUT', '/api/fidelizacion/config', { modo: b.dataset.modo }).catch(() => null);
+            if (r && r.success) { avisar('Tipo de tarjeta cambiado.'); $('programa-texto').textContent = r.programa; cargarAjustes(); } else if (r) avisar(r.error);
+        }));
         function vistaPrevia() {
             const meta = Math.max(2, Math.min(20, parseInt($('a-meta').value, 10) || 5));
             const pctv = Math.max(5, Math.min(100, parseInt($('a-porcentaje').value, 10) || 50));
             $('a-porcentaje-wrap').classList.toggle('oculto', tipoElegido !== 'descuento');
             document.querySelectorAll('#a-tipo button').forEach(b => b.classList.toggle('activo', b.dataset.tipo === tipoElegido));
-            $('a-vista').textContent = `Así lo verá el cliente: "Junta ${meta} cortes y el ${meta + 1}º va ${tipoElegido === 'gratis' ? 'gratis' : `con ${pctv}% de descuento`}".`;
+            document.querySelectorAll('#a-modo button').forEach(b => b.classList.toggle('activo', b.dataset.modo === modoElegido));
+            $('a-modo-ayuda').textContent = AYUDA_MODO[modoElegido];
+            $('a-vista').textContent = `Premio del local: ${tipoElegido === 'gratis' ? 'corte gratis' : `${pctv}% de descuento en el corte`}. Lo usan los barberos que no han elegido el suyo en la pestaña Premios. Se juntan ${meta} cortes y el ${meta + 1}º tiene premio.`;
         }
         document.querySelectorAll('#a-tipo button').forEach(b => b.addEventListener('click', () => { tipoElegido = b.dataset.tipo; vistaPrevia(); }));
         ['a-meta', 'a-porcentaje'].forEach(id => $(id).addEventListener('input', vistaPrevia));
@@ -558,8 +677,8 @@
             const r = await api('GET', '/api/fidelizacion/resumen').catch(() => null);
             if (!r || !r.success) return;
             const c = r.config;
-            $('a-meta').value = c.meta; $('a-porcentaje').value = c.porcentaje; tipoElegido = c.tipo;
-            $('a-activo').checked = c.activo; $('a-avisos').checked = c.avisos; $('a-dias').value = c.dias_vuelve;
+            $('a-meta').value = c.meta; $('a-porcentaje').value = c.porcentaje; tipoElegido = c.tipo; modoElegido = c.modo;
+            $('a-activo').checked = c.activo; $('a-avisos').checked = c.avisos; $('a-dias').value = c.dias_vuelve; $('a-margen').value = c.margen;
             $('a-correos-estado').textContent = r.correos_activos
                 ? (c.ultimo_envio ? `Última revisión automática: ${fecha(c.ultimo_envio)}.` : 'Los correos del servidor están listos.')
                 : 'Los correos no están configurados en el servidor: no saldrá ningún aviso.';
@@ -579,11 +698,12 @@
         $('a-activo').addEventListener('change', (e) => guardarInterruptor({ activo: e.target.checked }, e.target.checked ? 'Inscripciones abiertas.' : 'Inscripciones cerradas.'));
         $('a-avisos').addEventListener('change', (e) => guardarInterruptor({ avisos: e.target.checked }, e.target.checked ? 'Recordatorios encendidos.' : 'Recordatorios apagados.'));
         $('a-dias').addEventListener('change', (e) => guardarInterruptor({ dias_vuelve: e.target.value }, 'Guardado.'));
+        $('a-margen').addEventListener('change', (e) => guardarInterruptor({ margen: e.target.value }, 'Guardado.'));
 
         $('a-ver-avisos').addEventListener('click', async () => {
             const r = await api('POST', '/api/fidelizacion/avisos', {}).catch(() => null);
             if (!r || !r.success) return;
-            const tipos = { beneficio: 'Tiene su beneficio', falta_uno: 'Le falta 1 sello', vuelve: 'Ya toca corte' };
+            const tipos = { beneficio: 'Tiene su premio', falta_uno: 'Le falta 1 sello', vuelve: 'Ya toca corte' };
             $('a-avisos-lista').innerHTML = r.pendientes.length
                 ? `<table style="margin-top:12px;"><tr><th>Cliente</th><th>Aviso</th><th>Correo</th></tr>${r.pendientes.map(p =>
                     `<tr><td>${escaparHTML(p.nombre)}</td><td>${tipos[p.tipo] || ''}</td><td>${escaparHTML(p.correo)}</td></tr>`).join('')}</table>`
@@ -607,7 +727,7 @@
             $('vista-control').classList.remove('oculto');
             $('usuario-nombre').textContent = v.display_name || v.username || '';
             document.querySelectorAll('.solo-admin').forEach(e => e.classList.toggle('oculto', !esAdmin()));
-            if (!esAdmin()) $('beneficios-ayuda').textContent = 'Los beneficios que aplicaste en tus citas este mes. Ese monto lo pagas tú, como acordó el local.';
+            if (!esAdmin()) $('beneficios-ayuda').textContent = 'Los premios que entregaste en tus citas este mes. Ese monto lo pagas tú, como acordó el local.';
             const p = await fetch('/api/public/fidelizacion/programa').then(x => x.json()).catch(() => ({}));
             if (p && p.programa) $('programa-texto').textContent = p.programa;
             abrirPestana('clientes');

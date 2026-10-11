@@ -153,6 +153,11 @@
         .t-codigo small { display: block; color: #aab3d6; font-size: 0.66em; letter-spacing: 1px; text-transform: uppercase; }
         .t-codigo strong { font-size: 1em; letter-spacing: 1.5px; }
 
+        .lista-premios { list-style: none; margin: 10px 0 0; padding: 0; }
+        .lista-premios li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--borde); font-size: 0.86em; }
+        .lista-premios li:first-child { border-top: none; }
+        .lista-premios li span { color: var(--suave); }
+        .lista-premios li strong { text-align: right; font-weight: 600; }
         .estado {
             border-radius: 16px; padding: 16px; margin-bottom: 14px;
             background: var(--panel); border: 1px solid var(--borde);
@@ -213,6 +218,11 @@
             <p class="bajada" id="ins-programa">Junta sellos con cada corte y gana beneficios.</p>
             <div class="centro"><span id="ins-ref" class="chip-ref oculto"></span></div>
 
+            <div id="ins-premios-caja" class="caja oculto">
+                <div class="seccion-titulo">El premio de cada barbero</div>
+                <ul class="lista-premios" id="ins-premios"></ul>
+            </div>
+
             <div id="ins-cerrada" class="caja oculto">
                 <p class="texto-suave centro">Las inscripciones están cerradas por ahora. Pregunta en el local.</p>
             </div>
@@ -242,26 +252,17 @@
 
         <!-- ================= TARJETA ================= -->
         <div id="vista-tarjeta" class="oculto">
-            <div class="tarjeta">
-                <div class="t-cabeza">
-                    <div class="t-marca">
-                        <img src="/assets/img/logo.png" alt="K-OS">
-                        <div><small>Tarjeta de sellos</small></div>
-                    </div>
-                    <div class="t-contador" id="t-contador">0 / 5</div>
-                </div>
-                <div class="t-programa" id="t-programa"></div>
-                <div class="sellos" id="t-sellos"></div>
-                <div class="t-pie">
-                    <div>
-                        <div class="t-nombre" id="t-nombre"></div>
-                        <div class="t-desde" id="t-desde"></div>
-                    </div>
-                    <div class="t-codigo"><small>Código</small><strong id="t-codigo"></strong></div>
-                </div>
-            </div>
+            <!-- Una tarjeta (toda la barbería) o una por barbero, según el modo -->
+            <div id="t-tarjetas"></div>
 
-            <div class="estado" id="t-estado"></div>
+            <div class="caja oculto" id="t-premios">
+                <div class="seccion-titulo">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
+                    El premio de cada barbero
+                </div>
+                <p class="texto-suave" id="t-premios-texto"></p>
+                <ul class="lista-premios" id="t-premios-lista"></ul>
+            </div>
 
             <div class="caja">
                 <div class="seccion-titulo">
@@ -374,6 +375,10 @@
                 const r = await fetch('/api/public/fidelizacion/programa').then(x => x.json());
                 if (r && r.success) {
                     $('ins-programa').textContent = r.programa + '. Cada corte suma un sello solo.';
+                    if (!r.premio_unico && (r.premios || []).length) {
+                        $('ins-premios').innerHTML = (r.premios || []).map(p => `<li><span>${escaparHTML(p.barbero)}</span><strong>${escaparHTML(p.premio)}</strong></li>`).join('');
+                        $('ins-premios-caja').classList.remove('oculto');
+                    }
                     if (!r.activo) {
                         $('form-inscripcion').classList.add('oculto');
                         $('ins-cerrada').classList.remove('oculto');
@@ -425,36 +430,80 @@
         // ---------------- Tarjeta ----------------
         let tarjeta = null;
 
+        // Una tarjeta de sellos. "a" es el ámbito: el de toda la barbería, o el de un barbero.
+        function htmlTarjeta(t, a) {
+            const total = t.meta + 1;
+            const disponibles = a ? a.disponibles : 0;
+            const llenos = disponibles > 0 ? t.meta : (a ? a.sellos : 0);
+            let sellos = '';
+            for (let i = 1; i <= t.meta; i++) {
+                sellos += i <= llenos ? `<div class="sello lleno">${ICONO_CHECK}</div>` : `<div class="sello">${i}</div>`;
+            }
+            sellos += `<div class="sello premio ${disponibles > 0 ? 'listo' : ''}" title="Corte ${total}">${ICONO_PREMIO}</div>`;
+            // Con 5 sellos + el premio son 6 círculos: se acomodan en filas parejas
+            const columnas = total <= 6 ? total : Math.ceil(total / 2);
+            const conBarbero = a && a.barbero;
+            return `<div class="tarjeta">
+                <div class="t-cabeza">
+                    <div class="t-marca"><img src="/assets/img/logo.png" alt="K-OS">
+                        <div><small>${conBarbero ? 'Tarjeta con ' + escaparHTML(a.barbero) : 'Tarjeta de sellos'}</small></div></div>
+                    <div class="t-contador">${disponibles > 0 ? 'Completa' : `${a ? a.sellos : 0} / ${t.meta}`}</div>
+                </div>
+                <div class="t-programa">${conBarbero ? 'Premio del ' + total + 'º corte: ' + escaparHTML(a.premio) : escaparHTML(t.programa)}</div>
+                <div class="sellos" style="grid-template-columns: repeat(${columnas}, 1fr);">${sellos}</div>
+                <div class="t-pie">
+                    <div><div class="t-nombre">${escaparHTML(t.nombre)}</div><div class="t-desde">Miembro desde ${escaparHTML(fechaBonita(t.miembro_desde))}</div></div>
+                    <div class="t-codigo"><small>Código</small><strong>${escaparHTML(t.codigo)}</strong></div>
+                </div>
+            </div>`;
+        }
+
+        // El recuadro debajo de cada tarjeta: cuánto falta o qué premio tiene listo
+        function htmlEstado(t, a, conUltima) {
+            const total = t.meta + 1;
+            const premio = (a && a.premio) || t.premio_unico;
+            const conQuien = a && a.barbero ? ` con ${escaparHTML(a.barbero)}` : '';
+            if (a && a.disponibles > 0) {
+                return `<div class="estado premio"><div class="ico">${ICONO_REGALO}</div><div>
+                    <strong>${premio ? `Tu premio${conQuien}: ${escaparHTML(premio)}` : 'Completaste tu tarjeta'}</strong>
+                    <span>${premio ? 'Muéstrale esta pantalla a tu barbero cuando vengas.' : 'Tu premio lo elige el barbero que te atienda (mira la lista más abajo). Muéstrale esta pantalla cuando vengas.'}${a.disponibles > 1 ? ` Tienes ${a.disponibles} premios.` : ''}</span></div></div>`;
+            }
+            const faltan = a ? a.faltan : t.meta;
+            const ultima = !conUltima ? '' : (t.ultima_visita ? ` Tu último corte fue ${haceDias(t.ultima_visita)}.` : ' Tu primer sello llega con tu próximo corte.');
+            return `<div class="estado"><div class="ico">${ICONO_TIJERA}</div><div>
+                <strong>Te ${faltan === 1 ? 'falta 1 corte' : `faltan ${faltan} cortes`}${conQuien}</strong>
+                <span>${premio ? `Para tu premio: ${escaparHTML(premio)}.` : `Para tu premio del corte ${total}º.`}${ultima}</span></div></div>`;
+        }
+
         function pintarTarjeta(t) {
             tarjeta = t;
-            const total = t.meta + 1;
-            $('t-contador').textContent = t.disponibles > 0 ? 'Completa' : `${t.sellos} / ${t.meta}`;
-            $('t-programa').textContent = t.programa;
-            $('t-nombre').textContent = t.nombre;
-            $('t-desde').textContent = 'Miembro desde ' + fechaBonita(t.miembro_desde);
-            $('t-codigo').textContent = t.codigo;
             $('t-codigo-ref').textContent = t.codigo;
 
-            const llenos = t.disponibles > 0 ? t.meta : t.sellos;
             let html = '';
-            for (let i = 1; i <= t.meta; i++) {
-                html += i <= llenos ? `<div class="sello lleno">${ICONO_CHECK}</div>` : `<div class="sello">${i}</div>`;
-            }
-            html += `<div class="sello premio ${t.disponibles > 0 ? 'listo' : ''}" title="Corte ${total}">${ICONO_PREMIO}</div>`;
-            $('t-sellos').innerHTML = html;
-            // Con 5 sellos + el premio son 6 círculos: se acomodan en filas parejas
-            $('t-sellos').style.gridTemplateColumns = `repeat(${total <= 6 ? total : Math.ceil(total / 2)}, 1fr)`;
-
-            const estado = $('t-estado');
-            if (t.disponibles > 0) {
-                estado.className = 'estado premio';
-                estado.innerHTML = `<div class="ico">${ICONO_REGALO}</div><div><strong>Tu próximo corte va ${escaparHTML(t.beneficio)}</strong>
-                    <span>Muéstrale esta pantalla a tu barbero cuando vengas.${t.disponibles > 1 ? ` Tienes ${t.disponibles} beneficios.` : ''}</span></div>`;
+            if (t.modo === 'barbero') {
+                // Una tarjeta por cada barbero con el que se ha cortado
+                if (!t.ambitos.length) {
+                    html = htmlTarjeta(t, null) + `<div class="estado"><div class="ico">${ICONO_TIJERA}</div><div>
+                        <strong>Cada barbero lleva tu tarjeta</strong>
+                        <span>Junta ${t.meta} cortes con el mismo barbero y el ${t.meta + 1}º tiene su premio. Tu primer sello llega con tu próximo corte.</span></div></div>`;
+                } else {
+                    t.ambitos.forEach((a, i) => { html += htmlTarjeta(t, a) + htmlEstado(t, a, i === 0); });
+                }
             } else {
-                estado.className = 'estado';
-                const ultima = t.ultima_visita ? `Tu último corte fue ${haceDias(t.ultima_visita)}.` : 'Tu primer sello llega con tu próximo corte.';
-                estado.innerHTML = `<div class="ico">${ICONO_TIJERA}</div><div><strong>Te ${t.faltan === 1 ? 'falta 1 corte' : `faltan ${t.faltan} cortes`}</strong>
-                    <span>Para tu corte ${total}º ${escaparHTML(t.beneficio)}. ${ultima}</span></div>`;
+                const a = t.ambitos[0] || { sellos: t.sellos, disponibles: t.disponibles, faltan: t.faltan, premio: null };
+                html = htmlTarjeta(t, a) + htmlEstado(t, a, true);
+            }
+            $('t-tarjetas').innerHTML = html;
+
+            // La lista de premios, cuando cada barbero da algo distinto
+            const premios = t.premios || [];
+            const mostrarLista = premios.length > 1 && (!t.premio_unico || t.modo === 'barbero');
+            $('t-premios').classList.toggle('oculto', !mostrarLista);
+            if (mostrarLista) {
+                $('t-premios-texto').textContent = t.modo === 'barbero'
+                    ? `Cada barbero lleva su propia tarjeta contigo. Al completar ${t.meta} cortes con uno, el siguiente con él tiene este premio:`
+                    : `Tus sellos sirven con cualquier barbero. El premio te lo da el barbero que te atienda el corte ${t.meta + 1}º:`;
+                $('t-premios-lista').innerHTML = premios.map(p => `<li><span>${escaparHTML(p.barbero)}</span><strong>${escaparHTML(p.premio)}</strong></li>`).join('');
             }
 
             const r = t.referidos || { invitados: 0, efectivos: 0 };
@@ -465,7 +514,7 @@
             if (t.tiene_correo) {
                 $('t-avisos').classList.remove('oculto');
                 $('t-avisos-check').checked = !!t.acepta_avisos;
-                $('t-avisos-texto').textContent = `A ${t.correo}: cuando te falte poco y cuando tengas tu beneficio.`;
+                $('t-avisos-texto').textContent = `A ${t.correo}: cuando te falte poco, cuando tengas tu premio y cuando ya te toque corte.`;
             }
             if (instalada) $('t-instalar').classList.add('oculto');
             else if (!esIphone) { $('pasos-iphone').classList.add('oculto'); $('pasos-android').classList.remove('oculto'); }
