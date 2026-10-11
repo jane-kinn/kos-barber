@@ -226,12 +226,14 @@ poner_archivos() {
     done
 }
 
-cambia_servidor() { [[ " ${LISTA[*]} " == *" src/server.js "* ]]; }
+# El sistema carga server.js y fidelizacion.js al arrancar: si cambia cualquiera de los
+# dos, hay que reiniciar para que tome la versión nueva.
+cambia_servidor() { [[ " ${LISTA[*]} " == *" src/server.js "* || " ${LISTA[*]} " == *" src/fidelizacion.js "* ]]; }
 
 reiniciar_si_hace_falta() {
     if cambia_servidor; then
         info ""
-        info "### Reinicio (cambió server.js)"
+        info "### Reinicio (cambió el código del servidor)"
         remoto 'pm2 restart all > /dev/null'
         sleep 12
         remoto 'pm2 logs --lines 25 --nostream 2>&1' | tail -30 | sed 's/^/    /' | tee -a "$RESUMEN" || true

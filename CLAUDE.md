@@ -307,7 +307,8 @@ Tiene tres modos (`modo`), más `archivos` (separados por espacio) y `respaldo`:
      quedó `online`. Si algo falla, no sube nada.
   7. Sube cada archivo con nombre temporal (`.nuevo`), confirma que llegó idéntico, y
      recién ahí los reemplaza todos.
-  8. Si cambió `src/server.js`, reinicia pm2 y muestra los últimos registros.
+  8. Si cambió `src/server.js` o `src/fidelizacion.js`, reinicia pm2 y muestra los
+     últimos registros (los dos se cargan al arrancar).
   9. Comprueba: pm2 `online`, https://kosbarberstudio.cl/agenda y `/administracion`
      responden (y `/pruebapiloto` si se subió `src/fidelizacion.js`), y lo del servidor
      es idéntico a GitHub.
