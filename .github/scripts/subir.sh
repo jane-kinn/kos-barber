@@ -234,7 +234,7 @@ reiniciar_si_hace_falta() {
         info "### Reinicio (cambió server.js)"
         remoto 'pm2 restart all > /dev/null'
         sleep 12
-        remoto 'pm2 logs --lines 25 --nostream --nocolor 2>&1' | tail -30 | sed 's/^/    /' | tee -a "$RESUMEN" || true
+        remoto 'pm2 logs --lines 25 --nostream 2>&1' | tail -30 | sed 's/^/    /' | tee -a "$RESUMEN" || true
     fi
 }
 
