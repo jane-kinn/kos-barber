@@ -299,6 +299,16 @@ info "## $MODO — commit $COMMIT"
 case "$MODO" in
 revisar)
     # Solo mira: no cambia nada en el servidor.
+    if [ "$ARCHIVOS" = "diagnostico-correos" ]; then
+        # Por qué no le llegan los correos a alguien: lo corre en el servidor
+        # (en solo lectura) sin dejar nada guardado allá.
+        info ""
+        info "### Diagnóstico de correos (solo lectura)"
+        remoto "cd kos-barber/src && node -" < .github/scripts/diagnostico-correos.js | tee -a "$RESUMEN"
+        info ""
+        info "Revisión terminada. No se cambió nada en el servidor."
+        exit 0
+    fi
     [ -n "$ARCHIVOS" ] || ARCHIVOS="public/admin.html public/index.html src/server.js"
     validar_lista
     estado_general
